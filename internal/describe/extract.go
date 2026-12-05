@@ -1,16 +1,14 @@
 package describe
 
 import (
-	"archive/tar"
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/client"
+	"github.com/mostlydev/clawdapus/internal/engine"
+	enginedocker "github.com/mostlydev/clawdapus/internal/engine/docker"
 )
 
 func LoadFromFile(path string) (*ServiceDescriptor, error) {
@@ -22,7 +20,11 @@ func LoadFromFile(path string) (*ServiceDescriptor, error) {
 }
 
 func LoadFromImage(imageRef, descriptorPath string) (*ServiceDescriptor, error) {
-	data, err := extractFileFromImage(imageRef, descriptorPath)
+	return LoadFromRuntimeImage(context.Background(), enginedocker.Backend{}, imageRef, descriptorPath)
+}
+
+func LoadFromRuntimeImage(ctx context.Context, runtime engine.ImageBackend, imageRef, descriptorPath string) (*ServiceDescriptor, error) {
+	data, err := runtime.ExtractFileFromImage(ctx, imageRef, descriptorPath)
 	if err != nil {
 		return nil, err
 	}
@@ -132,55 +134,4 @@ func buildContextCandidates(contextDir, requestedPath string) []string {
 		out = append(out, candidate)
 	}
 	return out
-}
-
-func extractFileFromImage(imageRef, path string) ([]byte, error) {
-	docker, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
-	if err != nil {
-		return nil, fmt.Errorf("create docker client: %w", err)
-	}
-	defer docker.Close()
-
-	resp, err := docker.ContainerCreate(context.Background(), &container.Config{Image: imageRef}, nil, nil, nil, "")
-	if err != nil {
-		return nil, fmt.Errorf("create temp container from %q: %w", imageRef, err)
-	}
-	defer docker.ContainerRemove(context.Background(), resp.ID, container.RemoveOptions{})
-
-	reader, _, err := docker.CopyFromContainer(context.Background(), resp.ID, path)
-	if err != nil {
-		if isMissingImagePathError(err) {
-			return nil, fmt.Errorf("%w: copy %q from %q", os.ErrNotExist, path, imageRef)
-		}
-		return nil, fmt.Errorf("copy %q from %q: %w", path, imageRef, err)
-	}
-	defer reader.Close()
-
-	tr := tar.NewReader(reader)
-	for {
-		header, err := tr.Next()
-		if err == io.EOF {
-			return nil, fmt.Errorf("%w: file %q not found in tar stream from %q", os.ErrNotExist, path, imageRef)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("read tar from %q: %w", imageRef, err)
-		}
-		if header.Typeflag != tar.TypeReg {
-			continue
-		}
-		content, err := io.ReadAll(tr)
-		if err != nil {
-			return nil, fmt.Errorf("read file %q from %q: %w", path, imageRef, err)
-		}
-		return content, nil
-	}
-}
-
-func isMissingImagePathError(err error) bool {
-	if err == nil {
-		return false
-	}
-	text := strings.ToLower(err.Error())
-	return strings.Contains(text, "no such file or directory") ||
-		strings.Contains(text, "could not find the file")
 }

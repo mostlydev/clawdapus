@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -14,7 +15,7 @@ var inspectCmd = &cobra.Command{
 	Short: "Show parsed Claw metadata from image labels",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		info, err := clawinspect.Inspect(args[0])
+		info, err := clawinspect.InspectFrom(context.Background(), dockerRuntime, args[0])
 		if err != nil {
 			return err
 		}

@@ -1,12 +1,11 @@
 package build
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -17,6 +16,8 @@ import (
 	_ "github.com/mostlydev/clawdapus/internal/driver/nanobot"
 	_ "github.com/mostlydev/clawdapus/internal/driver/openclaw" // register built-in drivers for build-time validation
 	_ "github.com/mostlydev/clawdapus/internal/driver/picoclaw"
+	"github.com/mostlydev/clawdapus/internal/engine"
+	enginedocker "github.com/mostlydev/clawdapus/internal/engine/docker"
 )
 
 type MissingRunnerBaseError struct {
@@ -71,12 +72,46 @@ type RefreshResult struct {
 	RecipeSHA   string
 }
 
-type localImageMetadata struct {
-	ID       string   `json:"Id"`
-	RepoTags []string `json:"RepoTags"`
+// Runtime provides image operations and the one-off runner version probe.
+type Runtime interface {
+	engine.ImageBackend
+	RunContainer(context.Context, engine.RunOptions) (engine.Result, error)
 }
 
+// Builder compiles images against the selected runtime.
+type Builder struct {
+	runtime Runtime
+}
+
+func NewBuilder(runtime Runtime) Builder { return Builder{runtime: runtime} }
+
+var dockerBuilder = NewBuilder(enginedocker.BuildBackend())
+
 func Generate(clawfilePath string) (string, error) {
+	return dockerBuilder.Generate(clawfilePath)
+}
+
+func BuildFromGenerated(generatedPath, tag, contextDir string) error {
+	return dockerBuilder.BuildFromGenerated(generatedPath, tag, contextDir)
+}
+
+func ImageExistsLocally(tag string) bool {
+	return dockerBuilder.ImageExistsLocally(tag)
+}
+
+func BuildFromDockerfileContent(tag, dockerfile string) error {
+	return dockerBuilder.BuildFromDockerfileContent(tag, dockerfile)
+}
+
+func RefreshRunnerBase(driverName string, d driver.RunnerBaseProvider) (*RefreshResult, error) {
+	return dockerBuilder.RefreshRunnerBase(driverName, d)
+}
+
+func ResolveLocalRunnerProvenance(driverName string, d driver.RunnerBaseProvider) (*clawfile.RunnerProvenance, error) {
+	return dockerBuilder.ResolveLocalRunnerProvenance(driverName, d)
+}
+
+func (b Builder) Generate(clawfilePath string) (string, error) {
 	file, err := os.Open(clawfilePath)
 	if err != nil {
 		return "", fmt.Errorf("open clawfile %s: %w", clawfilePath, err)
@@ -93,7 +128,7 @@ func Generate(clawfilePath string) (string, error) {
 		return "", fmt.Errorf("validate CLAW_TYPE %q: %w", parsed.Config.ClawType, err)
 	}
 
-	if err := ensureBaseImage(parsed, d); err != nil {
+	if err := b.ensureBaseImage(parsed, d); err != nil {
 		return "", err
 	}
 
@@ -101,7 +136,7 @@ func Generate(clawfilePath string) (string, error) {
 	if provider, ok := d.(driver.RunnerBaseProvider); ok {
 		tag, _ := provider.BaseImage()
 		if extractFROMImage(parsed) == tag {
-			runner, err = ResolveLocalRunnerProvenance(parsed.Config.ClawType, provider)
+			runner, err = b.ResolveLocalRunnerProvenance(parsed.Config.ClawType, provider)
 			if err != nil {
 				return "", err
 			}
@@ -124,13 +159,13 @@ func Generate(clawfilePath string) (string, error) {
 // ensureBaseImage checks whether the FROM image exists locally. Non-runner
 // BaseImageProvider drivers still get first-use builds; synthetic runner bases
 // must be refreshed explicitly through claw pull.
-func ensureBaseImage(parsed *clawfile.ParseResult, d driver.Driver) error {
+func (b Builder) ensureBaseImage(parsed *clawfile.ParseResult, d driver.Driver) error {
 	fromImage := extractFROMImage(parsed)
 	if fromImage == "" {
 		return nil
 	}
 
-	if ImageExistsLocally(fromImage) {
+	if b.ImageExistsLocally(fromImage) {
 		return nil
 	}
 
@@ -157,26 +192,19 @@ func ensureBaseImage(parsed *clawfile.ParseResult, d driver.Driver) error {
 	}
 
 	fmt.Printf("[claw] building base image %s (first time only)\n", tag)
-	return BuildFromDockerfileContent(tag, dockerfile)
+	return b.BuildFromDockerfileContent(tag, dockerfile)
 }
 
-func BuildFromGenerated(generatedPath string, tag string, contextDir string) error {
+func (b Builder) BuildFromGenerated(generatedPath string, tag string, contextDir string) error {
 	buildContext := strings.TrimSpace(contextDir)
 	if buildContext == "" {
 		buildContext = filepath.Dir(generatedPath)
 	}
 
-	args := []string{"build", "-f", generatedPath}
-	if tag != "" {
-		args = append(args, "-t", tag)
-	}
-	args = append(args, buildContext)
-
-	cmd := exec.Command("docker", args...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-
-	if err := cmd.Run(); err != nil {
+	if err := b.runtime.ImageBuild(context.Background(), engine.ImageBuildOptions{
+		Tag: tag, Dockerfile: generatedPath, ContextDir: buildContext,
+		Streams: engine.Streams{Stdout: os.Stdout, Stderr: os.Stderr},
+	}); err != nil {
 		return fmt.Errorf("docker build failed: %w", err)
 	}
 
@@ -185,19 +213,16 @@ func BuildFromGenerated(generatedPath string, tag string, contextDir string) err
 
 // ImageExistsLocally returns true if the given image tag is available in the
 // local Docker daemon.
-func ImageExistsLocally(tag string) bool {
-	cmd := exec.Command("docker", "image", "inspect", tag)
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-	return cmd.Run() == nil
+func (b Builder) ImageExistsLocally(tag string) bool {
+	return b.runtime.ImageExists(context.Background(), tag)
 }
 
 // BuildFromDockerfileContent writes a Dockerfile string to a temp dir and builds it.
-func BuildFromDockerfileContent(tag, dockerfile string) error {
-	return buildDockerfileContent(tag, dockerfile, false, false)
+func (b Builder) BuildFromDockerfileContent(tag, dockerfile string) error {
+	return b.buildDockerfileContent(tag, dockerfile, false, false)
 }
 
-func RefreshRunnerBase(driverName string, d driver.RunnerBaseProvider) (*RefreshResult, error) {
+func (b Builder) RefreshRunnerBase(driverName string, d driver.RunnerBaseProvider) (*RefreshResult, error) {
 	if d == nil {
 		return nil, fmt.Errorf("refresh runner base %q: nil provider", strings.TrimSpace(driverName))
 	}
@@ -207,28 +232,28 @@ func RefreshRunnerBase(driverName string, d driver.RunnerBaseProvider) (*Refresh
 		return nil, fmt.Errorf("refresh runner base %q: empty base image recipe", strings.TrimSpace(driverName))
 	}
 
-	previousRef, previousTag := previousRunnerRef(tag)
+	previousRef, previousTag := b.previousRunnerRef(tag)
 
 	tempRef := imageRefWithTag(tag, fmt.Sprintf("claw-refresh-%d-%d", os.Getpid(), time.Now().UTC().UnixNano()))
-	if err := buildDockerfileContent(tempRef, dockerfile, true, true); err != nil {
+	if err := b.buildDockerfileContent(tempRef, dockerfile, true, true); err != nil {
 		return nil, err
 	}
-	defer removeDockerImageTag(tempRef)
+	defer b.removeImageTag(tempRef)
 
-	meta, err := inspectLocalImage(tempRef)
+	meta, err := b.runtime.ImageInspect(context.Background(), tempRef)
 	if err != nil {
 		return nil, err
 	}
 
-	versionTag, err := resolveRunnerVersionTag(tempRef, meta.ID, d)
+	versionTag, err := b.resolveRunnerVersionTag(tempRef, meta.ID, d)
 	if err != nil {
 		return nil, err
 	}
 	builtRef := imageRefWithTag(tag, versionTag)
-	if err := dockerTagImage(tempRef, builtRef); err != nil {
+	if err := b.tagImage(tempRef, builtRef); err != nil {
 		return nil, err
 	}
-	if err := dockerTagImage(tempRef, tag); err != nil {
+	if err := b.tagImage(tempRef, tag); err != nil {
 		return nil, err
 	}
 
@@ -247,9 +272,9 @@ func RefreshRunnerBase(driverName string, d driver.RunnerBaseProvider) (*Refresh
 	}, nil
 }
 
-func previousRunnerRef(imageRef string) (string, string) {
-	meta, err := inspectLocalImage(imageRef)
-	if err != nil || meta == nil {
+func (b Builder) previousRunnerRef(imageRef string) (string, string) {
+	meta, err := b.runtime.ImageInspect(context.Background(), imageRef)
+	if err != nil {
 		return "", ""
 	}
 	versionTag := findRunnerVersionTag(imageRef, meta.RepoTags)
@@ -259,7 +284,7 @@ func previousRunnerRef(imageRef string) (string, string) {
 	return imageRefWithTag(imageRef, versionTag), versionTag
 }
 
-func ResolveLocalRunnerProvenance(driverName string, d driver.RunnerBaseProvider) (*clawfile.RunnerProvenance, error) {
+func (b Builder) ResolveLocalRunnerProvenance(driverName string, d driver.RunnerBaseProvider) (*clawfile.RunnerProvenance, error) {
 	if d == nil {
 		return nil, fmt.Errorf("resolve local runner provenance %q: nil provider", strings.TrimSpace(driverName))
 	}
@@ -272,14 +297,14 @@ func ResolveLocalRunnerProvenance(driverName string, d driver.RunnerBaseProvider
 		}
 	}
 
-	if !ImageExistsLocally(tag) {
+	if !b.ImageExistsLocally(tag) {
 		return nil, &MissingRunnerBaseError{
 			Alias:    strings.TrimSpace(d.RunnerAlias()),
 			ImageRef: tag,
 		}
 	}
 
-	meta, err := inspectLocalImage(tag)
+	meta, err := b.runtime.ImageInspect(context.Background(), tag)
 	if err != nil {
 		return nil, err
 	}
@@ -306,56 +331,16 @@ func ResolveLocalRunnerProvenance(driverName string, d driver.RunnerBaseProvider
 	}, nil
 }
 
-func buildDockerfileContent(tag, dockerfile string, pull, noCache bool) error {
-	tmpDir, err := os.MkdirTemp("", "claw-base-*")
-	if err != nil {
-		return fmt.Errorf("create temp dir for base image build: %w", err)
-	}
-	defer os.RemoveAll(tmpDir)
-
-	dockerfilePath := filepath.Join(tmpDir, "Dockerfile")
-	if err := os.WriteFile(dockerfilePath, []byte(dockerfile), 0o644); err != nil {
-		return fmt.Errorf("write base image Dockerfile: %w", err)
-	}
-
-	args := []string{"build"}
-	if pull {
-		args = append(args, "--pull")
-	}
-	if noCache {
-		args = append(args, "--no-cache")
-	}
-	args = append(args, "-t", tag, tmpDir)
-
-	cmd := exec.Command("docker", args...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("build base image %s: %w", tag, err)
-	}
-	return nil
+func (b Builder) buildDockerfileContent(tag, dockerfile string, pull, noCache bool) error {
+	return b.runtime.ImageBuild(context.Background(), engine.ImageBuildOptions{
+		Tag: tag, DockerfileContent: &dockerfile, Pull: pull, NoCache: noCache,
+		Streams: engine.Streams{Stdout: os.Stdout, Stderr: os.Stderr},
+	})
 }
 
-func inspectLocalImage(imageRef string) (*localImageMetadata, error) {
-	cmd := exec.Command("docker", "image", "inspect", imageRef)
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("inspect local image %q: %w", imageRef, err)
-	}
-
-	var items []localImageMetadata
-	if err := json.Unmarshal(out, &items); err != nil {
-		return nil, fmt.Errorf("decode local image inspect %q: %w", imageRef, err)
-	}
-	if len(items) == 0 {
-		return nil, fmt.Errorf("inspect local image %q: no results", imageRef)
-	}
-	return &items[0], nil
-}
-
-func resolveRunnerVersionTag(imageRef, imageID string, d driver.RunnerBaseProvider) (string, error) {
+func (b Builder) resolveRunnerVersionTag(imageRef, imageID string, d driver.RunnerBaseProvider) (string, error) {
 	if prober, ok := d.(driver.RunnerVersionProber); ok {
-		version, err := runRunnerVersionProbe(imageRef, prober.RunnerVersionProbe())
+		version, err := b.runRunnerVersionProbe(imageRef, prober.RunnerVersionProbe())
 		if err != nil {
 			return "", err
 		}
@@ -367,17 +352,17 @@ func resolveRunnerVersionTag(imageRef, imageID string, d driver.RunnerBaseProvid
 	return fallbackRunnerVersionTag(imageID), nil
 }
 
-func runRunnerVersionProbe(imageRef string, probe []string) (string, error) {
+func (b Builder) runRunnerVersionProbe(imageRef string, probe []string) (string, error) {
 	if len(probe) == 0 {
 		return "", nil
 	}
-	args := append([]string{"run", "--rm", imageRef}, probe...)
-	cmd := exec.Command("docker", args...)
-	out, err := cmd.Output()
+	result, err := b.runtime.RunContainer(context.Background(), engine.RunOptions{
+		Image: imageRef, Args: probe, Remove: true,
+	})
 	if err != nil {
 		return "", fmt.Errorf("probe runner version from %q: %w", imageRef, err)
 	}
-	return strings.TrimSpace(string(out)), nil
+	return strings.TrimSpace(string(result.Stdout)), nil
 }
 
 func fallbackRunnerVersionTag(imageID string) string {
@@ -413,24 +398,19 @@ func findRunnerVersionTag(imageRef string, repoTags []string) string {
 	return fallback
 }
 
-func dockerTagImage(srcRef, destRef string) error {
-	cmd := exec.Command("docker", "tag", srcRef, destRef)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
+func (b Builder) tagImage(srcRef, destRef string) error {
+	streams := engine.Streams{Stdout: os.Stdout, Stderr: os.Stderr}
+	if err := b.runtime.ImageTag(context.Background(), srcRef, destRef, streams); err != nil {
 		return fmt.Errorf("tag image %q as %q: %w", srcRef, destRef, err)
 	}
 	return nil
 }
 
-func removeDockerImageTag(ref string) {
+func (b Builder) removeImageTag(ref string) {
 	if strings.TrimSpace(ref) == "" {
 		return
 	}
-	cmd := exec.Command("docker", "image", "rm", ref)
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-	_ = cmd.Run()
+	_ = b.runtime.ImageRemove(context.Background(), ref)
 }
 
 func imageRepo(imageRef string) string {

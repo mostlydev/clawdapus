@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/mostlydev/clawdapus/internal/engine"
 	"github.com/mostlydev/clawdapus/internal/pod"
 	"gopkg.in/yaml.v3"
 )
@@ -56,11 +58,8 @@ func applyComposeDefinition(path string, output []byte, mode os.FileMode, previo
 		return true, fmt.Errorf("chmod compose.generated.yml: %w", err)
 	}
 	fmt.Printf("[claw] wrote %s\n", path)
-	args := []string{"compose", "-f", path, "up"}
-	if detached {
-		args = append(args, "-d")
-	}
-	if err := runComposeDockerCommand(args...); err != nil {
+	opts := engine.ApplyOptions{Detached: detached, Streams: cliOutput()}
+	if err := composeRuntime().ApplyPod(context.Background(), engine.PodRef{ArtifactPath: path}, opts); err != nil {
 		return true, fmt.Errorf("docker compose up failed: %w", err)
 	}
 	return true, nil
@@ -101,7 +100,7 @@ func removeDisabledClawdash(generatedPath string, previous []byte) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := runComposeDockerCommand("compose", "-f", f.Name(), "rm", "--stop", "--force", "clawdash"); err != nil {
+	if err := composeRuntime().StopAndVerifyGone(context.Background(), engine.PodRef{ArtifactPath: f.Name()}, "clawdash", cliOutput()); err != nil {
 		return fmt.Errorf("remove previous clawdash: %w; restore any missing inputs referenced by compose.generated.yml, then run 'claw compose rm --stop --force clawdash' and retry claw up", err)
 	}
 	return nil

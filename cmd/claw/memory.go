@@ -11,12 +11,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
+	enginedocker "github.com/mostlydev/clawdapus/internal/engine/docker"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
@@ -1002,7 +1002,7 @@ func countPlural(n int) string {
 }
 
 func runComposeOutputCommandDefault(args ...string) ([]byte, error) {
-	cmd := exec.Command("docker", args...)
+	cmd := enginedocker.Command(context.Background(), args...)
 	return cmd.CombinedOutput()
 }
 

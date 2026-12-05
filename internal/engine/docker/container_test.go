@@ -1,4 +1,4 @@
-package shared
+package docker
 
 import (
 	"context"
@@ -19,6 +19,9 @@ func TestExecInContainer(t *testing.T) {
 
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/containers/container-123/json"):
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"Id":"container-123","State":{"Running":true,"Status":"running","Health":{"Status":"healthy"}},"Config":{"Labels":{"claw.service":"test","com.docker.compose.project.working_dir":"/pod"}}}`)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/containers/container-123/exec"):
 			w.Header().Set("Content-Type", "application/json")
 			io.WriteString(w, `{"Id":"exec-123"}`)
@@ -67,7 +70,18 @@ func TestExecInContainer(t *testing.T) {
 	}
 	defer cli.Close()
 
-	stdout, stderr, exitCode, err := ExecInContainer(context.Background(), cli, "container-123", []string{"echo", "hi"})
+	session := WithClient(cli)
+	info, err := session.InspectContainer(context.Background(), "container-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.ID != "container-123" || info.State == nil || !info.State.Running ||
+		info.State.Status != "running" || info.State.HealthStatus != "healthy" ||
+		info.Labels["claw.service"] != "test" || info.Labels["com.docker.compose.project.working_dir"] != "/pod" {
+		t.Fatal("inspect lost container state or ownership labels")
+	}
+
+	stdout, stderr, exitCode, err := session.Exec(context.Background(), "container-123", []string{"echo", "hi"})
 	if err != nil {
 		t.Fatalf("ExecInContainer returned error: %v", err)
 	}

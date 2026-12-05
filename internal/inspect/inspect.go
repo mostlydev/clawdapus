@@ -8,8 +8,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/docker/docker/client"
 	"github.com/moby/buildkit/frontend/dockerfile/parser"
+	"github.com/mostlydev/clawdapus/internal/engine"
+	enginedocker "github.com/mostlydev/clawdapus/internal/engine/docker"
 )
 
 // InspectInvocation is an invocation entry parsed from a claw.invoke.N image label.
@@ -305,23 +306,15 @@ func trimDockerfileLabelValue(value string) string {
 }
 
 func Inspect(imageRef string) (*ClawInfo, error) {
-	docker, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	return InspectFrom(context.Background(), enginedocker.Backend{}, imageRef)
+}
+
+func InspectFrom(ctx context.Context, runtime engine.ImageBackend, imageRef string) (*ClawInfo, error) {
+	info, err := runtime.ImageInspect(ctx, imageRef)
 	if err != nil {
-		return nil, fmt.Errorf("create docker client: %w", err)
+		return nil, err
 	}
-	defer docker.Close()
-
-	inspect, _, err := docker.ImageInspectWithRaw(context.Background(), imageRef)
-	if err != nil {
-		return nil, fmt.Errorf("inspect image %q: %w", imageRef, err)
-	}
-
-	labels := map[string]string{}
-	if inspect.Config != nil && inspect.Config.Labels != nil {
-		labels = inspect.Config.Labels
-	}
-
-	return ParseLabels(labels), nil
+	return ParseLabels(info.Labels), nil
 }
 
 func maxInt() int {
