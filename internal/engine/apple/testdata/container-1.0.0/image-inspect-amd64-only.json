@@ -1,0 +1,79 @@
+[
+  {
+    "configuration" : {
+      "creationDate" : "2026-11-05T18:01:05Z",
+      "descriptor" : {
+        "digest" : "sha256:80bd0a568ec31ee762ff6528bd03037ead1152c45503417f518258890ac463cb",
+        "mediaType" : "application\/vnd.oci.image.index.v1+json",
+        "size" : 1386
+      },
+      "name" : "docker.io\/amd64\/alpine:3.22"
+    },
+    "id" : "80bd0a568ec31ee762ff6528bd03037ead1152c45503417f518258890ac463cb",
+    "variants" : [
+      {
+        "config" : {
+          "architecture" : "amd64",
+          "config" : {
+            "Cmd" : [
+              "\/bin\/sh"
+            ],
+            "Env" : [
+              "PATH=\/usr\/local\/sbin:\/usr\/local\/bin:\/usr\/sbin:\/usr\/bin:\/sbin:\/bin"
+            ],
+            "WorkingDir" : "\/"
+          },
+          "created" : "2026-11-05T18:01:05.474909592Z",
+          "history" : [
+            {
+              "comment" : "buildkit.dockerfile.v0",
+              "created" : "2026-11-05T18:01:05.474909592Z",
+              "created_by" : "ADD alpine-minirootfs-3.22.8-x86_64.tar.gz \/ # buildkit"
+            },
+            {
+              "comment" : "buildkit.dockerfile.v0",
+              "created" : "2026-11-05T18:01:05.474909592Z",
+              "created_by" : "CMD [\"\/bin\/sh\"]",
+              "empty_layer" : true
+            }
+          ],
+          "os" : "linux",
+          "rootfs" : {
+            "diff_ids" : [
+              "sha256:fdc5834cb53a4bde074c41b5baf85f9d5cece29df379fecafea8c396ba8c29d9"
+            ],
+            "type" : "layers"
+          }
+        },
+        "digest" : "sha256:9db2934886712d877c932e07249c75a59e6ca27adfbccc05261987a17bef2d63",
+        "platform" : {
+          "architecture" : "amd64",
+          "os" : "linux"
+        },
+        "size" : 3796008
+      },
+      {
+        "config" : {
+          "architecture" : "unknown",
+          "config" : {
+
+          },
+          "os" : "unknown",
+          "rootfs" : {
+            "diff_ids" : [
+              "sha256:f270d3a86df5261870618dfa840fd293f6eb651fb62a4e28b155dd826c8f793a",
+              "sha256:41efde5237a653f66f6d8bd5707053ef00e8f6d7301fe51706331d663e046d47"
+            ],
+            "type" : "layers"
+          }
+        },
+        "digest" : "sha256:a1b39fea93142f5e0cecdfda8f957b52b341bfae397a718e3c959eadee5dc1d3",
+        "platform" : {
+          "architecture" : "unknown",
+          "os" : "unknown"
+        },
+        "size" : 86507
+      }
+    ]
+  }
+]

@@ -1,0 +1,85 @@
+[
+  {
+    "configuration" : {
+      "creationDate" : "2026-12-05T21:26:16Z",
+      "descriptor" : {
+        "annotations" : {
+          "com.apple.containerization.image.name" : "claw-s3-probe:built",
+          "io.containerd.image.name" : "docker.io\/library\/claw-s3-probe:built",
+          "org.opencontainers.image.created" : "2026-12-05T21:26:16Z",
+          "org.opencontainers.image.ref.name" : "built"
+        },
+        "digest" : "sha256:be09d2716fe9764a33003275e13dab6f7fa8d756e827d52a5bbb504af4a52130",
+        "mediaType" : "application\/vnd.oci.image.index.v1+json",
+        "size" : 374
+      },
+      "name" : "claw-s3-probe:built"
+    },
+    "id" : "be09d2716fe9764a33003275e13dab6f7fa8d756e827d52a5bbb504af4a52130",
+    "variants" : [
+      {
+        "config" : {
+          "architecture" : "arm64",
+          "config" : {
+            "Cmd" : [
+              "\/bin\/sh"
+            ],
+            "Env" : [
+              "PATH=\/usr\/local\/sbin:\/usr\/local\/bin:\/usr\/sbin:\/usr\/bin:\/sbin:\/bin"
+            ],
+            "Labels" : {
+              "claw.describe" : "\/app\/.claw-describe.json",
+              "claw.type" : "probe"
+            },
+            "WorkingDir" : "\/"
+          },
+          "created" : "2026-12-05T21:26:16.834330669Z",
+          "history" : [
+            {
+              "comment" : "buildkit.dockerfile.v0",
+              "created" : "2026-11-05T18:01:07.081961554Z",
+              "created_by" : "ADD alpine-minirootfs-3.22.8-aarch64.tar.gz \/ # buildkit"
+            },
+            {
+              "comment" : "buildkit.dockerfile.v0",
+              "created" : "2026-11-05T18:01:07.081961554Z",
+              "created_by" : "CMD [\"\/bin\/sh\"]",
+              "empty_layer" : true
+            },
+            {
+              "comment" : "buildkit.dockerfile.v0",
+              "created" : "2026-12-05T21:26:16.777508544Z",
+              "created_by" : "LABEL claw.type=probe claw.describe=\/app\/.claw-describe.json",
+              "empty_layer" : true
+            },
+            {
+              "comment" : "buildkit.dockerfile.v0",
+              "created" : "2026-12-05T21:26:16.777508544Z",
+              "created_by" : "COPY describe.json \/app\/.claw-describe.json # buildkit"
+            },
+            {
+              "comment" : "buildkit.dockerfile.v0",
+              "created" : "2026-12-05T21:26:16.834330669Z",
+              "created_by" : "RUN \/bin\/sh -c echo removed > \/app\/tmp && rm \/app\/tmp # buildkit"
+            }
+          ],
+          "os" : "linux",
+          "rootfs" : {
+            "diff_ids" : [
+              "sha256:d0af45c05d06b9fef7731c3ddeeb7141f22477266bb3895a68d3492af49d191b",
+              "sha256:39b05f98a347c0662d6b98818d0b67b6c8b245ddc59ccee80ec2cb038358d115",
+              "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"
+            ],
+            "type" : "layers"
+          }
+        },
+        "digest" : "sha256:091b8abbba8179dbfe1197a14d999f42be7b9984bf46bfffd45f2857d4cca484",
+        "platform" : {
+          "architecture" : "arm64",
+          "os" : "linux"
+        },
+        "size" : 4129768
+      }
+    ]
+  }
+]
