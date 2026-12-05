@@ -2,6 +2,8 @@ package pod
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -15,6 +17,10 @@ func deepCopyValue(v interface{}) interface{} {
 	switch tv := v.(type) {
 	case map[string]interface{}:
 		return deepCopyMap(tv)
+	case map[string]string:
+		return maps.Clone(tv)
+	case []string:
+		return slices.Clone(tv)
 	case []interface{}:
 		out := make([]interface{}, 0, len(tv))
 		for _, item := range tv {
