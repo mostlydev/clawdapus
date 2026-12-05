@@ -330,6 +330,8 @@ Run this after installing to verify your environment is ready.
 
 The runtime is chosen by `--runtime auto|docker|apple`, then `CLAW_RUNTIME`, then the host default, which is Docker on every host. `claw doctor --runtime apple` checks an Apple Silicon Mac for Apple's `container` runtime: the macOS version, the `container` CLI, and whether its service is running. It starts nothing and never tries another runtime. The `apple` runtime cannot run pods yet.
 
+`claw pull`, `claw build` and `claw inspect` work on the `apple` runtime's own image store when it is selected, for example `claw build --runtime apple`. Every image is pulled and built as `linux/arm64`; an image published without an arm64 variant is refused, never emulated. A Dockerfile larger than 16,000 bytes is refused before the build starts, because Apple's builder fails on larger ones. For a pod that is up, these commands use the runtime the pod runs on.
+
 `claw up` records the runtime a pod was brought up on in `.claw-pod-state.json` beside `claw-pod.yml`. Later commands on that pod follow the record and refuse a `--runtime` that names a different one; `claw down` removes it.
 
 **Example output:**
