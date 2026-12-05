@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
@@ -73,11 +74,32 @@ type inspectedImage struct {
 }
 
 func (i *Images) cli(ctx context.Context, args ...string) (engine.Result, error) {
-	result, err := i.Run.Run(ctx, engine.AppleCLI, args...)
+	return i.stream(ctx, engine.Streams{}, args...)
+}
+
+// stream runs the CLI and, when the caller gave somewhere to write and the
+// runner can stream, passes the output through as it arrives.
+func (i *Images) stream(ctx context.Context, streams engine.Streams, args ...string) (engine.Result, error) {
+	var result engine.Result
+	var err error
+	if streamer, ok := i.Run.(engine.StreamRunner); ok && (streams.Stdout != nil || streams.Stderr != nil) {
+		result, err = streamer.RunStreams(ctx, streams, engine.AppleCLI, args...)
+	} else {
+		result, err = i.Run.Run(ctx, engine.AppleCLI, args...)
+	}
 	if err != nil {
 		return result, fmt.Errorf("run `container %s`: %w", args[0], err)
 	}
 	return result, nil
+}
+
+// progress is the CLI's progress mode: line-by-line when someone is
+// watching, none when the output is only kept for an error message.
+func progress(streams engine.Streams) string {
+	if streams.Stdout != nil || streams.Stderr != nil {
+		return "plain"
+	}
+	return "none"
 }
 
 func failure(result engine.Result) string {
@@ -112,9 +134,18 @@ func (i *Images) Inspect(ctx context.Context, ref string) (*Image, error) {
 	if len(inspected) != 1 {
 		return nil, fmt.Errorf("inspect image %q: the runtime described %d images", ref, len(inspected))
 	}
-	image := &Image{Name: inspected[0].Configuration.Name, ID: "sha256:" + strings.TrimPrefix(inspected[0].ID, "sha256:")}
+	if inspected[0].ID == "" {
+		return nil, fmt.Errorf("inspect image %q: the runtime gave the image no ID", ref)
+	}
+	return nativeImage(ref, inspected[0])
+}
+
+func imageID(id string) string { return "sha256:" + strings.TrimPrefix(id, "sha256:") }
+
+func nativeImage(ref string, inspected inspectedImage) (*Image, error) {
+	image := &Image{Name: inspected.Configuration.Name, ID: imageID(inspected.ID)}
 	found := false
-	for _, variant := range inspected[0].Variants {
+	for _, variant := range inspected.Variants {
 		platform := Platform{OS: variant.Platform.OS, Architecture: variant.Platform.Architecture}
 		if platform.OS == "unknown" {
 			continue // attestations
@@ -134,6 +165,42 @@ func (i *Images) Inspect(ctx context.Context, ref string) (*Image, error) {
 	return image, nil
 }
 
+// References lists every reference the runtime holds for the image id, in
+// the short form Docker prints: the runtime stores "app:v1" under
+// "docker.io/library/app:v1" once it has been tagged.
+func (i *Images) References(ctx context.Context, id string) ([]string, error) {
+	result, err := i.cli(ctx, "image", "list", "--format", "json")
+	if err != nil {
+		return nil, err
+	}
+	if result.ExitCode != 0 {
+		return nil, fmt.Errorf("list images: %s", failure(result))
+	}
+	var listed []inspectedImage
+	if err := json.Unmarshal(result.Stdout, &listed); err != nil {
+		return nil, fmt.Errorf("list images: cannot read the runtime's output: %w", err)
+	}
+	var refs []string
+	for _, image := range listed {
+		if imageID(image.ID) == id {
+			refs = append(refs, FamiliarName(image.Configuration.Name))
+		}
+	}
+	sort.Strings(refs)
+	return refs, nil
+}
+
+// FamiliarName shortens a Docker Hub reference the way Docker does:
+// "docker.io/library/app:v1" is "app:v1" and "docker.io/org/app" is
+// "org/app". Other registries are left alone.
+func FamiliarName(name string) string {
+	rest, ok := strings.CutPrefix(name, "docker.io/")
+	if !ok {
+		return name
+	}
+	return strings.TrimPrefix(rest, "library/")
+}
+
 // Exists reports whether the runtime has ref with a linux/arm64 variant.
 func (i *Images) Exists(ctx context.Context, ref string) (bool, error) {
 	_, err := i.Inspect(ctx, ref)
@@ -151,7 +218,12 @@ func (i *Images) Exists(ctx context.Context, ref string) (bool, error) {
 // Pull fetches the linux/arm64 variant of ref. An image published without
 // one is a *NoPlatformError: no other architecture is pulled in its place.
 func (i *Images) Pull(ctx context.Context, ref string) error {
-	result, err := i.cli(ctx, "image", "pull", "--progress", "none", "--platform", NativePlatform.String(), ref)
+	return i.PullTo(ctx, ref, engine.Streams{})
+}
+
+// PullTo is Pull with the runtime's progress written to streams.
+func (i *Images) PullTo(ctx context.Context, ref string, streams engine.Streams) error {
+	result, err := i.stream(ctx, streams, "image", "pull", "--progress", progress(streams), "--platform", NativePlatform.String(), ref)
 	if err != nil {
 		return err
 	}
@@ -210,6 +282,8 @@ type BuildOptions struct {
 	BuildArgs         []BuildArg
 	Pull              bool
 	NoCache           bool
+	// Streams, when set, receives the builder's output as it arrives.
+	Streams engine.Streams
 }
 
 // Build builds a linux/arm64 image and returns the builder's output.
@@ -253,7 +327,7 @@ func (i *Images) Build(ctx context.Context, opts BuildOptions) ([]byte, error) {
 	}
 	args = append(args, contextDir)
 
-	result, err := i.cli(ctx, args...)
+	result, err := i.stream(ctx, opts.Streams, args...)
 	output := append(append([]byte{}, result.Stdout...), result.Stderr...)
 	if err != nil {
 		return output, err
@@ -312,8 +386,30 @@ func (i *Images) save(ctx context.Context, ref, digest string) (string, error) {
 		os.Remove(tarPath)
 		return "", fmt.Errorf("save image %q: %s", ref, failure(result))
 	}
+	// ref is mutable: it can be retagged between the inspect that gave
+	// digest and this save. The tar is kept only if it holds that manifest.
+	if err := holdsManifest(tarPath, digest); err != nil {
+		os.Remove(tarPath)
+		return "", fmt.Errorf("save image %q: %w", ref, err)
+	}
 	i.saved[digest] = tarPath
 	return tarPath, nil
+}
+
+func holdsManifest(tarPath, digest string) error {
+	saved, err := openLayout(tarPath)
+	if err != nil {
+		return err
+	}
+	defer saved.Close()
+	manifest, err := saved.manifestFor(NativePlatform)
+	if err != nil {
+		return err
+	}
+	if manifest.digest != digest {
+		return fmt.Errorf("the runtime saved %s manifest %s, but the image was inspected as %s; the reference changed while it was being read", NativePlatform, manifest.digest, digest)
+	}
+	return nil
 }
 
 // Close removes the saved images.

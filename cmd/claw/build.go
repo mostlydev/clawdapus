@@ -30,6 +30,12 @@ var buildCmd = &cobra.Command{
 			}
 		}
 
+		kind, release, err := useImageRuntime("")
+		if err != nil {
+			return err
+		}
+		defer release()
+
 		input := "."
 		if len(args) == 1 {
 			input = args[0]
@@ -45,14 +51,14 @@ var buildCmd = &cobra.Command{
 		}
 
 		fmt.Printf("Generating Dockerfile from %s\n", clawfilePath)
-		generatedPath, err := build.Generate(clawfilePath)
+		generatedPath, err := generateClawDockerfile(clawfilePath)
 		if err != nil {
 			return formatGenerateError(err, "", clawfilePath)
 		}
 		fmt.Printf("Generated %s\n", generatedPath)
 
-		fmt.Println("Building image with docker")
-		return build.BuildFromGenerated(generatedPath, buildTag, contextDir)
+		fmt.Printf("Building image with %s\n", kind)
+		return buildGeneratedImage(generatedPath, buildTag, contextDir)
 	},
 }
 
@@ -61,6 +67,11 @@ func runBuildPod(podFile string) error {
 	if err != nil {
 		return err
 	}
+	_, release, err := useImageRuntime(podDir)
+	if err != nil {
+		return err
+	}
+	defer release()
 
 	plans, err := planPodServiceImages(p)
 	if err != nil {

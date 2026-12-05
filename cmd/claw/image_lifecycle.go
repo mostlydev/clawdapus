@@ -248,7 +248,7 @@ func pullInfraImageFromRegistry(spec infraImageSpec) error {
 	if ref == "" {
 		return fmt.Errorf("%s image has no pinned ref configured in this claw build", spec.Component)
 	}
-	if err := pullDockerImage(ref); err == nil {
+	if err := pullImage(ref); err == nil {
 		return nil
 	}
 
@@ -271,7 +271,7 @@ func pullRegistryServiceImages(plans []plannedServiceImage, pullMissingOnly bool
 			continue
 		}
 		fmt.Printf("[claw] pulling service %s image %s\n", plan.ServiceName, plan.ImageRef)
-		if err := pullDockerImage(plan.ImageRef); err != nil {
+		if err := pullImage(plan.ImageRef); err != nil {
 			return fmt.Errorf("service %q: pull image %q: %w", plan.ServiceName, plan.ImageRef, err)
 		}
 	}

@@ -31,6 +31,7 @@ outline: deep
 
 - `claw` can be told which container runtime to use with `--runtime auto|docker|apple` or `CLAW_RUNTIME`. The default is still Docker on every host. `apple` (Apple's `container` runtime on Apple Silicon Macs) is checked by `claw doctor --runtime apple` but cannot run pods yet.
 - `claw up` records the runtime a pod was brought up on in `.claw-pod-state.json` beside `claw-pod.yml`, and `claw down` removes it. `claw ps`, `claw logs`, `claw health`, `claw compose` and `claw down` follow that record and refuse a `--runtime` that names a different one. Add the file to your ignore list alongside `compose.generated.yml`.
+- `claw pull`, `claw build` and `claw inspect` work on the `apple` runtime's image store when `--runtime apple` or `CLAW_RUNTIME=apple` is given: pinned infra and service images, runner bases with their versioned tags, Clawfile and pod `build:` images. Images are `linux/arm64` only; one without an arm64 variant is refused. `claw up` on `apple` is still not available.
 
 ## v0.37.0 <Badge type="tip" text="Latest" /> {#v0-37-0}
 

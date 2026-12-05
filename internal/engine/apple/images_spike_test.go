@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -109,6 +110,22 @@ func TestSpikeAppleImageOps(t *testing.T) {
 	if exists, err := images.Exists(ctx, alias); err != nil || !exists {
 		t.Fatalf("alias exists: %v, %v", exists, err)
 	}
+	// Tagging keeps the image ID, and the backend reports every reference
+	// to it in the short form runner provenance matches against.
+	backend := &ImageBackend{Images: images}
+	builtInfo, err := backend.ImageInspect(ctx, built)
+	if err != nil {
+		t.Fatalf("inspect through the backend: %v", err)
+	}
+	aliasInfo, err := backend.ImageInspect(ctx, alias)
+	if err != nil || aliasInfo.ID != builtInfo.ID {
+		t.Fatalf("alias ID %q, built ID %q, %v", aliasInfo.ID, builtInfo.ID, err)
+	}
+	if !slices.Contains(aliasInfo.RepoTags, built) || !slices.Contains(aliasInfo.RepoTags, alias) {
+		t.Fatalf("RepoTags %v lack %q or %q", aliasInfo.RepoTags, built, alias)
+	}
+	t.Logf("references to %s: %v", aliasInfo.ID, aliasInfo.RepoTags)
+
 	if err := images.Remove(ctx, alias); err != nil {
 		t.Fatalf("remove: %v", err)
 	}

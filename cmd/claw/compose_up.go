@@ -5454,19 +5454,7 @@ func buildScalarString(v interface{}) (string, error) {
 }
 
 func dockerBuildTaggedImageDefault(imageRef, dockerfilePath, contextDir string, args map[string]buildArgValue, target string) error {
-	keys := make([]string, 0, len(args))
-	for k := range args {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	opts := engine.ImageBuildOptions{
-		Tag: imageRef, Dockerfile: dockerfilePath, ContextDir: contextDir,
-		Target: strings.TrimSpace(target), Streams: cliOutput(),
-	}
-	for _, key := range keys {
-		arg := args[key]
-		opts.BuildArgs = append(opts.BuildArgs, engine.BuildArg{Name: key, Value: arg.Value, Inherit: arg.Passthrough})
-	}
+	opts := taggedImageBuildOptions(imageRef, dockerfilePath, contextDir, args, target)
 	return enginedocker.BuildTaggedImage(context.Background(), opts)
 }
 
@@ -5574,7 +5562,7 @@ func ensureImage(imageRef, name, dockerfilePath, contextDir string) error {
 
 	fmt.Printf("[claw] building %s image (first time only)\n", name)
 
-	if err := pullDockerImage(imageRef); err == nil {
+	if err := pullImage(imageRef); err == nil {
 		return nil
 	}
 

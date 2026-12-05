@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mostlydev/clawdapus/internal/engine"
 	clawinspect "github.com/mostlydev/clawdapus/internal/inspect"
 	"github.com/spf13/cobra"
 )
@@ -15,7 +16,17 @@ var inspectCmd = &cobra.Command{
 	Short: "Show parsed Claw metadata from image labels",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		info, err := clawinspect.InspectFrom(context.Background(), dockerRuntime, args[0])
+		kind, release, err := useImageRuntime("")
+		if err != nil {
+			return err
+		}
+		defer release()
+		var info *clawinspect.ClawInfo
+		if kind == engine.Apple {
+			info, err = inspectClawImage(args[0])
+		} else {
+			info, err = clawinspect.InspectFrom(context.Background(), dockerRuntime, args[0])
+		}
 		if err != nil {
 			return err
 		}
