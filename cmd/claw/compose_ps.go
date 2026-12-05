@@ -13,6 +13,14 @@ var composePsCmd = &cobra.Command{
 	Use:   "ps",
 	Short: "Show status of Claw pod containers",
 	RunE: func(cmd *cobra.Command, args []string) error {
+
+		ref, isApple, err := appleLifecycleRef(cmd.Context(), skipStalenessCheck)
+		if err != nil {
+			return err
+		}
+		if isApple {
+			return showApplePodStatus(cmd.Context(), ref)
+		}
 		generatedPath, err := resolveComposeGeneratedPath()
 		if err != nil {
 			return err

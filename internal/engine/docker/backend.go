@@ -83,8 +83,20 @@ func (b Backend) RunContainer(ctx context.Context, opts engine.RunOptions) (engi
 	if opts.Remove {
 		args = append(args, "--rm")
 	}
-	args = append(args, opts.Image)
-	out, err := OutputCLI(ctx, append(args, opts.Args...)...)
+	if opts.Name != "" {
+		args = append(args, "--name", opts.Name)
+	}
+	if opts.Streams.Stdin != nil {
+		args = append(args, "-i")
+	}
+	args = append(append(args, opts.Image), opts.Args...)
+	var out []byte
+	var err error
+	if opts.Streams.Stdin == nil && opts.Streams.Stdout == nil && opts.Streams.Stderr == nil {
+		out, err = OutputCLI(ctx, args...)
+	} else {
+		err = RunCLI(ctx, opts.Streams, args...)
+	}
 	result := engine.Result{Stdout: out}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {

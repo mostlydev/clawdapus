@@ -248,8 +248,8 @@ func Compile(p *Pod, results map[string]*driver.MaterializeResult, proxies ...Cl
 			if err != nil {
 				return nil, fmt.Errorf("service %q: environment: %w", serviceName, err)
 			}
+			selectedToken := ""
 			if isClaw && svc.Claw != nil && len(svc.Claw.CllamaTokens) > 0 {
-				selectedToken := ""
 				if tok, ok := svc.Claw.CllamaTokens[serviceName]; ok && strings.TrimSpace(tok) != "" {
 					selectedToken = tok
 				} else if tok, ok := svc.Claw.CllamaTokens[name]; ok && strings.TrimSpace(tok) != "" {
@@ -299,6 +299,19 @@ func Compile(p *Pod, results map[string]*driver.MaterializeResult, proxies ...Cl
 			}
 
 			service := compileService(serviceName, name, serviceOut)
+			service.literalEnvironment = make(map[string]bool)
+			for _, layer := range []map[string]string{handleEnvs, serviceEnv, result.Environment} {
+				for key := range layer {
+					service.literalEnvironment[key] = true
+				}
+			}
+			if selectedToken != "" {
+				for _, key := range []string{"CLLAMA_TOKEN", "CLAW_SELF_HISTORY_TOKEN", "CLAW_SELF_HISTORY_URL"} {
+					if _, ok := env[key]; ok {
+						service.literalEnvironment[key] = true
+					}
+				}
+			}
 			if count > 1 {
 				service.Ordinal = &ordinal
 			}
@@ -557,7 +570,14 @@ func Compile(p *Pod, results map[string]*driver.MaterializeResult, proxies ...Cl
 		compose:  root,
 	}
 	for _, name := range slices.Sorted(maps.Keys(services)) {
-		plan.Services = append(plan.Services, services[name])
+		service := services[name]
+		if service.literalEnvironment == nil {
+			service.literalEnvironment = make(map[string]bool)
+			for key := range service.RuntimeEnvironment() {
+				service.literalEnvironment[key] = true
+			}
+		}
+		plan.Services = append(plan.Services, service)
 	}
 	return plan, nil
 }

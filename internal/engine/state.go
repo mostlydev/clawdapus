@@ -34,8 +34,49 @@ type State struct {
 	PodPath string `json:"pod_path"`
 	// PodID distinguishes two pods that share a name in different
 	// directories. Runtimes without a project namespace key resources on it.
-	PodID string `json:"pod_id"`
+	PodID     string      `json:"pod_id"`
+	Committed *Generation `json:"committed,omitempty"`
+	Pending   *Generation `json:"pending,omitempty"`
 }
+
+// Generation records runtime identities before creation and the result of
+// any interrupted apply. It stores no commands, environment or credentials.
+type Generation struct {
+	ID           string                `json:"id"`
+	ArtifactHash string                `json:"artifact_hash,omitempty"`
+	Networks     []string              `json:"networks,omitempty"`
+	Containers   []GenerationContainer `json:"containers,omitempty"`
+	Degraded     bool                  `json:"degraded,omitempty"`
+}
+
+type GenerationContainer struct {
+	ID      string `json:"id"`
+	Service string `json:"service"`
+	State   string `json:"state,omitempty"`
+}
+
+// PodLock spans runtime resolution, mutation and journal updates. Write and
+// Remove under this lock must use its methods, which do not acquire it again.
+type PodLock struct {
+	dir  string
+	file *os.File
+}
+
+func LockPod(dir string) (*PodLock, error) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, fmt.Errorf("lock pod directory: %w", err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("lock pod directory: %w", err)
+	}
+	return &PodLock{dir: dir, file: f}, nil
+}
+
+func (l *PodLock) Close() error { return l.file.Close() }
+
+func (l *PodLock) Dir() string { return l.dir }
 
 // CorruptStateError means the journal exists but cannot be trusted. The live
 // pod may be on either runtime, so nothing is inferred from other files.
@@ -112,7 +153,12 @@ func WriteState(podDir string, state State) error {
 		return err
 	}
 	defer unlock()
+	return writeState(podDir, state)
+}
 
+func (l *PodLock) Write(state State) error { return writeState(l.dir, state) }
+
+func writeState(podDir string, state State) error {
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return err
@@ -163,6 +209,12 @@ func RemoveState(podDir string) error {
 		return err
 	}
 	defer unlock()
+	return removeState(podDir)
+}
+
+func (l *PodLock) Remove() error { return removeState(l.dir) }
+
+func removeState(podDir string) error {
 	if err := os.Remove(filepath.Join(podDir, StateFileName)); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -234,6 +286,24 @@ func ResolveUp(podDir string, sel Selection, owns OwnershipProbe) (Kind, error) 
 	case err != nil:
 		return "", err
 	case state == nil:
+		if sel.Kind != Docker {
+			_, statErr := os.Stat(filepath.Join(podDir, ComposeArtifactName))
+			if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+				return "", fmt.Errorf("check prior Compose artifact: %w", statErr)
+			}
+			if statErr == nil {
+				if owns == nil {
+					return "", fmt.Errorf("cannot verify whether the legacy Docker pod is down")
+				}
+				held, probeErr := owns(Docker)
+				if probeErr != nil {
+					return "", fmt.Errorf("verify legacy Docker pod before switching runtimes: %w", probeErr)
+				}
+				if held {
+					return "", fmt.Errorf("this pod is still active on Docker; run 'claw down --runtime docker' first")
+				}
+			}
+		}
 		return sel.Kind, nil
 	}
 	if sel.Explicit && sel.Kind != state.Runtime {

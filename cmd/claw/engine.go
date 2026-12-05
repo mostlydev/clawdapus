@@ -78,12 +78,12 @@ func requireUpRuntime(podDir string) (engine.Kind, error) {
 			return "", err
 		}
 	}
-	return kind, requireImplemented(kind)
+	return kind, nil
 }
 
 func requireImplemented(kind engine.Kind) error {
 	if kind == engine.Apple {
-		return fmt.Errorf("runtime %q cannot run pods in this version of claw yet; use --runtime docker", kind)
+		return fmt.Errorf("this command requires a Docker Compose pod; runtime %q does not support it. Use claw ps, logs, health, or down for an Apple pod", kind)
 	}
 	return nil
 }

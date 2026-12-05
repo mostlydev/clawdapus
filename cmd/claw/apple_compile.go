@@ -1,0 +1,165 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/mostlydev/clawdapus/internal/cllama"
+	"github.com/mostlydev/clawdapus/internal/describe"
+	"github.com/mostlydev/clawdapus/internal/driver"
+	"github.com/mostlydev/clawdapus/internal/engine"
+	"github.com/mostlydev/clawdapus/internal/engine/apple"
+	"github.com/mostlydev/clawdapus/internal/inspect"
+	"github.com/mostlydev/clawdapus/internal/pod"
+	"github.com/mostlydev/clawdapus/internal/runtime"
+)
+
+// Image lookups used by the shared compiler, scoped to one invocation.
+// Docker defaults retain the old injectable paths; Apple never swaps them.
+type podCompilerImages struct {
+	exists     func(string) bool
+	inspect    func(string) (*inspect.ClawInfo, error)
+	descriptor func(string, string) (*describe.ServiceDescriptor, error)
+	skill      func(string, string) ([]byte, error)
+}
+
+func compilerImages(overrides []podCompilerImages) podCompilerImages {
+	if len(overrides) != 0 {
+		return overrides[0]
+	}
+	return podCompilerImages{imageExistsLocally, inspectClawImage, loadDescriptorFromImage, extractServiceSkillFromImage}
+}
+
+func appleCompilerImages(ctx context.Context, images engine.ImageBackend) podCompilerImages {
+	return podCompilerImages{
+		exists:  func(ref string) bool { return images.ImageExists(ctx, ref) },
+		inspect: func(ref string) (*inspect.ClawInfo, error) { return inspect.InspectFrom(ctx, images, ref) },
+		descriptor: func(ref, path string) (*describe.ServiceDescriptor, error) {
+			return describe.LoadFromRuntimeImage(ctx, images, ref, path)
+		},
+		skill: func(ref, path string) ([]byte, error) { return runtime.ExtractServiceSkillFrom(ctx, images, ref, path) },
+	}
+}
+
+func validateAppleUp(p *pod.Pod) error {
+	if !composeUpDetach {
+		return fmt.Errorf("Apple runtime requires detached mode; run 'claw up --runtime apple -d'")
+	}
+	if composeUpFix {
+		return fmt.Errorf("'claw up --fix' is not supported for Apple pods; run 'claw pull --runtime apple' and 'claw build --runtime apple' explicitly")
+	}
+	if p.Master != "" || len(p.Principals) != 0 || hasPodInvokeEntries(p) {
+		return fmt.Errorf("Apple pods do not support claw-api, principals or scheduled invocations; use --runtime docker")
+	}
+	if len(p.ModelFamilies) != 0 {
+		return fmt.Errorf("model-family resolution is not implemented on Apple pods; pin concrete model slots or use --runtime docker")
+	}
+	if podHasMCPStdioServices(p) {
+		return fmt.Errorf("stdio MCP sidecars are not supported with Apple pods; use --runtime docker")
+	}
+	for name, svc := range p.Services {
+		if svc.IsPerRun() {
+			return fmt.Errorf("service %q uses claw runs, which does not support Apple pods; use --runtime docker", name)
+		}
+		if svc.Claw != nil && svc.Claw.ClawAPIMode != "" {
+			return fmt.Errorf("service %q uses claw-api, which does not support Apple pods; use --runtime docker", name)
+		}
+	}
+	return nil
+}
+
+func applyAppleCompiledPod(ctx context.Context, state engine.State, lock *engine.PodLock, compiled *pod.CompiledPod, results map[string]*driver.MaterializeResult, resolved map[string]*driver.ResolvedClaw, drivers map[string]driver.Driver, proxies []pod.CllamaProxyConfig, tools map[string][]describe.ToolSpec, memory map[string]*resolvedMemorySubscription, runtimeEnv map[string]string, images engine.ImageBackend, allowVM bool) (bool, error) {
+	trusted := map[string]bool{}
+	runtimeDir := filepath.Join(filepath.Dir(state.PodPath), ".claw-runtime")
+	// Driver-materialized contracts are generated under this tree. Only
+	// explicitly non-secret document targets are admitted for file staging.
+	for service, result := range results {
+		svcDir := filepath.Join(runtimeDir, service)
+		for _, mount := range result.Mounts {
+			src := filepath.Clean(mount.HostPath)
+			if !mount.ReadOnly {
+				continue
+			}
+			if (mount.ContainerPath == "/claw/AGENTS.md" || mount.ContainerPath == "/claw/CLAWDAPUS.md") &&
+				strings.HasPrefix(src, svcDir+string(filepath.Separator)) {
+				trusted[src] = true
+			}
+		}
+		// The compiler only stages materialized skill files under the
+		// service runtime tree, not arbitrary user or credential paths.
+		if rc := resolved[service]; rc != nil {
+			for _, skill := range rc.Skills {
+				src := filepath.Clean(skill.HostPath)
+				if strings.HasPrefix(src, svcDir+string(filepath.Separator)) {
+					trusted[src] = true
+				}
+			}
+		}
+	}
+
+	driverTypes := map[string]string{}
+	for name, rc := range resolved {
+		for _, expanded := range expandedServiceNames(name, rc.Count) {
+			driverTypes[expanded] = rc.ClawType
+		}
+	}
+	deps := map[string][]string{}
+	for _, proxy := range proxies {
+		name := cllama.ProxyServiceName(proxy.ProxyType)
+		for consumer, rc := range resolved {
+			if len(rc.Cllama) == 0 {
+				continue
+			}
+			for _, feed := range rc.Feeds {
+				if feed.Source != "" {
+					deps[name] = append(deps[name], feed.Source)
+				}
+			}
+			for _, tool := range tools[consumer] {
+				deps[name] = append(deps[name], tool.Service)
+			}
+			if entry := memory[consumer]; entry != nil {
+				deps[name] = append(deps[name], entry.Service)
+			}
+		}
+	}
+	plan, err := apple.PlanPod(compiled, apple.PlanOptions{State: state, Environment: runtimeEnv, TrustedFiles: trusted, Dependencies: deps, DriverTypes: driverTypes, AllowImplicitProxyVM: allowVM})
+	if err != nil {
+		return false, err
+	}
+
+	runtime := apple.PodRuntime{Plan: plan, Lock: lock}
+	runtime.ResolveImages = func(ctx context.Context, ref string) (apple.ResolvedPodImage, error) {
+		info, err := images.ImageInspect(ctx, ref)
+		if err != nil {
+			return apple.ResolvedPodImage{}, fmt.Errorf("inspect %q in Apple store (run 'claw pull --runtime apple' or 'claw build --runtime apple'): %w", ref, err)
+		}
+		// The backend compares ID from the created container to this ID before start.
+		return apple.ResolvedPodImage{Reference: ref, ID: info.ID}, nil
+	}
+	runtime.Verify = func(_ context.Context, service, id string) error {
+		for name, d := range drivers {
+			rc := resolved[name]
+			for _, expanded := range expandedServiceNames(name, rc.Count) {
+				if expanded == service {
+					return d.PostApply(rc, driver.PostApplyOpts{ContainerID: id, Runtime: runtime})
+				}
+			}
+		}
+		return nil
+	}
+	ref := engine.PodRef{ArtifactPath: filepath.Join(filepath.Dir(state.PodPath), apple.PodArtifactName)}
+	err = runtime.ApplyPod(ctx, ref, engine.ApplyOptions{Detached: true, Streams: cliOutput()})
+	if err == nil {
+		return true, nil
+	}
+	// Preserve the previous runtime tree after the transaction began; the
+	// journal can show old surviving containers still holding its binds.
+	journal, checkErr := engine.LoadState(filepath.Dir(state.PodPath))
+	if checkErr != nil {
+		return true, err
+	}
+	return journal != nil && journal.Pending != nil, err
+}

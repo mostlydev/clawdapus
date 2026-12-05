@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/mostlydev/clawdapus/internal/engine"
 	enginedocker "github.com/mostlydev/clawdapus/internal/engine/docker"
 	"github.com/mostlydev/clawdapus/internal/skillmd"
 )
@@ -42,4 +43,10 @@ func GenerateServiceSkillFallback(target string, ports []string) string {
 // then removes the container.
 func ExtractServiceSkill(imageRef string, skillEmitPath string) ([]byte, error) {
 	return enginedocker.ExtractServiceSkill(context.Background(), imageRef, skillEmitPath)
+}
+
+// ExtractServiceSkillFrom copies a skill from the selected runtime's image
+// store without executing the image.
+func ExtractServiceSkillFrom(ctx context.Context, images engine.ImageBackend, imageRef, skillPath string) ([]byte, error) {
+	return images.ExtractFileFromImage(ctx, imageRef, skillPath)
 }

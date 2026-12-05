@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/mostlydev/clawdapus/internal/engine"
+	"github.com/mostlydev/clawdapus/internal/engine/apple"
 	"github.com/spf13/cobra"
 )
 
@@ -16,6 +17,22 @@ var composeDownCmd = &cobra.Command{
 		skipStalenessCheck = true
 		defer func() { skipStalenessCheck = false }()
 
+		source, err := lifecyclePodFile()
+		if err != nil {
+			return err
+		}
+		lock, err := engine.LockPod(filepath.Dir(source))
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
+		ref, isApple, err := appleLifecycleRefFor(cmd.Context(), source, true)
+		if err != nil {
+			return err
+		}
+		if isApple {
+			return (apple.PodRuntime{Lock: lock}).DownPod(cmd.Context(), ref, cliOutput())
+		}
 		generatedPath, err := resolveComposeGeneratedPath()
 		if err != nil {
 			return err
@@ -33,7 +50,7 @@ var composeDownCmd = &cobra.Command{
 			return err
 		}
 		// The pod is gone, so it may next be brought up on either runtime.
-		return engine.RemoveState(filepath.Dir(generatedPath))
+		return lock.Remove()
 	},
 }
 
