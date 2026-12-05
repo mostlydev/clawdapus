@@ -1,0 +1,218 @@
+networks:
+    claw-internal: {}
+    claw-runs:
+        internal: true
+        labels:
+            claw.pod: compiled-fixture
+            claw.role: run-network
+        name: run-fixture
+    provider-net:
+        driver: bridge
+services:
+    api:
+        command:
+            - serve
+            - ${LISTEN:-127.0.0.1}
+        image: api:fixture
+        labels:
+            claw.pod: compiled-fixture
+            claw.service: api
+        networks:
+            claw-internal: null
+            provider-net:
+                aliases:
+                    - model-api
+    bot-0:
+        depends_on:
+            api:
+                condition: service_started
+        environment:
+            CLAW_SELF_HISTORY_TOKEN: fixture-token-zero
+            CLAW_SELF_HISTORY_URL: http://cllama:8080/history
+            CLLAMA_TOKEN: fixture-token-zero
+            DRIVER_KEY: fixture-driver-value
+            EMPTY: ""
+            FROM_SHELL: null
+            ROUTE: ${ROUTE:-fallback}
+            USER_KEY: fixture-user-value
+        healthcheck:
+            interval: 3s
+            test:
+                - CMD
+                - /user-health
+        image: bot:fixture
+        labels:
+            claw.ordinal: "0"
+            claw.pod: compiled-fixture
+            claw.service: bot
+            provider.mode: test
+        networks:
+            - claw-internal
+        ports:
+            - '[::1]:18080:8080/tcp'
+            - protocol: udp
+              published: "1053"
+              target: 53
+        read_only: true
+        restart: on-failure
+        stop_grace_period: 7s
+        tmpfs:
+            - /initial
+            - /tmp
+        volumes:
+            - source: app-state
+              target: /app
+              type: volume
+            - /fixture/config:/config:rw
+            - /fixture/skill0:/config/skill:ro
+            - documents:/mnt/documents:rw
+    bot-1:
+        depends_on:
+            api:
+                condition: service_started
+        environment:
+            CLAW_SELF_HISTORY_TOKEN: fixture-token-one
+            CLAW_SELF_HISTORY_URL: http://cllama:8080/history
+            CLLAMA_TOKEN: fixture-token-one
+            DRIVER_KEY: fixture-driver-value
+            EMPTY: ""
+            FROM_SHELL: null
+            ROUTE: ${ROUTE:-fallback}
+            USER_KEY: fixture-user-value
+        healthcheck:
+            interval: 3s
+            test:
+                - CMD
+                - /user-health
+        image: bot:fixture
+        labels:
+            claw.ordinal: "1"
+            claw.pod: compiled-fixture
+            claw.service: bot
+            provider.mode: test
+        networks:
+            - claw-internal
+        ports:
+            - '[::1]:18080:8080/tcp'
+            - protocol: udp
+              published: "1053"
+              target: 53
+        read_only: true
+        restart: on-failure
+        stop_grace_period: 7s
+        tmpfs:
+            - /initial
+            - /tmp
+        volumes:
+            - source: app-state
+              target: /app
+              type: volume
+            - /fixture/config:/config:rw
+            - /fixture/skill1:/config/skill:ro
+            - documents:/mnt/documents:rw
+    claw-api:
+        environment:
+            CLAW_API_ADDR: :8080
+            CLAW_API_MANIFEST: /claw/pod-manifest.json
+            CLAW_API_PRINCIPALS: /claw/principals.json
+            CLAW_CLLAMA_API_TOKEN: fixture-api-value
+            CLAW_GOVERNANCE_DIR: /claw-governance
+            CLAW_POD: compiled-fixture
+        expose:
+            - "8080"
+        healthcheck:
+            interval: 15s
+            retries: 3
+            test:
+                - CMD
+                - /claw-api
+                - -healthcheck
+            timeout: 5s
+        image: api-sidecar:fixture
+        labels:
+            claw.pod: compiled-fixture
+            claw.role: governance-api
+            claw.service: claw-api
+        networks:
+            - claw-internal
+        read_only: true
+        restart: on-failure
+        tmpfs:
+            - /tmp
+        volumes:
+            - /fixture/manifest:/claw/pod-manifest.json:ro
+            - /fixture/principals:/claw/principals.json:ro
+            - /var/run/docker.sock:/var/run/docker.sock:ro
+    claw-wall:
+        environment:
+            CLAW_WALL_TOKENS: fixture-wall-value
+        image: wall:fixture
+        labels:
+            claw.pod: compiled-fixture
+            claw.role: conversation-wall
+            claw.service: claw-wall
+        networks:
+            - claw-internal
+    clawdash:
+        environment:
+            CLAW_POD: compiled-fixture
+            CLAWDASH_ADDR: :8082
+            CLAWDASH_MANIFEST: /claw/pod-manifest.json
+        healthcheck:
+            interval: 15s
+            retries: 3
+            test:
+                - CMD
+                - /clawdash
+                - -healthcheck
+            timeout: 5s
+        image: dash:fixture
+        labels:
+            claw.pod: compiled-fixture
+            claw.role: dashboard
+            claw.service: clawdash
+        networks:
+            - claw-internal
+        ports:
+            - 127.0.0.1:8082:8082
+        read_only: true
+        restart: on-failure
+        tmpfs:
+            - /tmp
+        volumes:
+            - /fixture/manifest:/claw/pod-manifest.json:ro
+            - /var/run/docker.sock:/var/run/docker.sock:ro
+    cllama:
+        environment:
+            CLAW_AUTH_DIR: /claw/auth
+            CLAW_CONTEXT_ROOT: /claw/context
+            PROVIDER_KEY: fixture-proxy-value
+        healthcheck:
+            interval: 15s
+            retries: 3
+            test:
+                - CMD
+                - /cllama
+                - -healthcheck
+            timeout: 5s
+        image: proxy:fixture
+        labels:
+            claw.pod: compiled-fixture
+            claw.proxy.type: passthrough
+            claw.role: proxy
+            claw.service: cllama
+        networks:
+            - claw-internal
+            - claw-runs
+        ports:
+            - 8181:8081
+        restart: on-failure
+        volumes:
+            - /fixture/context:/claw/context:ro
+            - /fixture/auth:/claw/auth:rw
+volumes:
+    app-state:
+        driver: local
+    documents: null
+x-example:
+    opaque: fixture-top-level-value
