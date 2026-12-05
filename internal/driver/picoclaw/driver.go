@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/client"
 	"github.com/mostlydev/clawdapus/internal/driver"
 	"github.com/mostlydev/clawdapus/internal/driver/shared"
+	"github.com/mostlydev/clawdapus/internal/engine"
 )
 
 const (
@@ -198,7 +198,7 @@ func (d *Driver) PostApply(rc *driver.ResolvedClaw, opts driver.PostApplyOpts) e
 		return fmt.Errorf("picoclaw driver: post-apply check failed: no container ID")
 	}
 
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := shared.OpenContainers(opts.Runtime)
 	if err != nil {
 		return fmt.Errorf("picoclaw driver: post-apply failed to create docker client: %w", err)
 	}
@@ -207,7 +207,7 @@ func (d *Driver) PostApply(rc *driver.ResolvedClaw, opts driver.PostApplyOpts) e
 	inspectCtx, cancelInspect := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancelInspect()
 
-	info, err := cli.ContainerInspect(inspectCtx, opts.ContainerID)
+	info, err := cli.InspectContainer(inspectCtx, opts.ContainerID)
 	if err != nil {
 		return fmt.Errorf("picoclaw driver: post-apply container inspect failed: %w", err)
 	}
@@ -226,7 +226,7 @@ func (d *Driver) HealthProbe(ref driver.ContainerRef) (*driver.Health, error) {
 		return &driver.Health{OK: false, Detail: "no container ID"}, nil
 	}
 
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := shared.OpenContainers(ref.Runtime)
 	if err != nil {
 		return nil, fmt.Errorf("picoclaw driver: health probe failed to create docker client: %w", err)
 	}
@@ -235,7 +235,7 @@ func (d *Driver) HealthProbe(ref driver.ContainerRef) (*driver.Health, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	info, err := cli.ContainerInspect(ctx, ref.ContainerID)
+	info, err := cli.InspectContainer(ctx, ref.ContainerID)
 	if err != nil {
 		return &driver.Health{OK: false, Detail: fmt.Sprintf("container inspect failed: %v", err)}, nil
 	}
@@ -311,11 +311,11 @@ func parseProbeResponse(data string) (status string, detail string, err error) {
 	return status, detail, nil
 }
 
-func probeStatusEndpoint(cli *client.Client, containerID, url string) (status string, detail string, err error) {
+func probeStatusEndpoint(cli engine.ContainerSession, containerID, url string) (status string, detail string, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	stdout, stderr, exitCode, execErr := shared.ExecInContainer(ctx, cli, containerID, []string{"curl", "-fsS", url})
+	stdout, stderr, exitCode, execErr := cli.Exec(ctx, containerID, []string{"curl", "-fsS", url})
 	if execErr != nil {
 		return "", "", execErr
 	}

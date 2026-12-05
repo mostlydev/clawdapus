@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/client"
 	"github.com/mostlydev/clawdapus/internal/driver"
 	"github.com/mostlydev/clawdapus/internal/driver/shared"
 )
@@ -300,13 +299,13 @@ func (d *Driver) PostApply(rc *driver.ResolvedClaw, opts driver.PostApplyOpts) e
 		return fmt.Errorf("hermes driver: post-apply check failed: no container ID")
 	}
 
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := shared.OpenContainers(opts.Runtime)
 	if err != nil {
 		return fmt.Errorf("hermes driver: post-apply failed to create docker client: %w", err)
 	}
 	defer cli.Close()
 
-	info, err := cli.ContainerInspect(context.Background(), opts.ContainerID)
+	info, err := cli.InspectContainer(context.Background(), opts.ContainerID)
 	if err != nil {
 		return fmt.Errorf("hermes driver: post-apply container inspect failed: %w", err)
 	}
@@ -325,7 +324,7 @@ func (d *Driver) HealthProbe(ref driver.ContainerRef) (*driver.Health, error) {
 		return &driver.Health{OK: false, Detail: "no container ID"}, nil
 	}
 
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := shared.OpenContainers(ref.Runtime)
 	if err != nil {
 		return nil, fmt.Errorf("hermes driver: health probe failed to create docker client: %w", err)
 	}
@@ -334,7 +333,7 @@ func (d *Driver) HealthProbe(ref driver.ContainerRef) (*driver.Health, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	info, err := cli.ContainerInspect(ctx, ref.ContainerID)
+	info, err := cli.InspectContainer(ctx, ref.ContainerID)
 	if err != nil {
 		return &driver.Health{OK: false, Detail: fmt.Sprintf("container inspect failed: %v", err)}, nil
 	}
@@ -346,9 +345,8 @@ func (d *Driver) HealthProbe(ref driver.ContainerRef) (*driver.Health, error) {
 		return &driver.Health{OK: false, Detail: fmt.Sprintf("container is not running (status: %s)", status)}, nil
 	}
 
-	stdout, stderr, exitCode, err := shared.ExecInContainer(
+	stdout, stderr, exitCode, err := cli.Exec(
 		ctx,
-		cli,
 		ref.ContainerID,
 		[]string{"sh", "-lc", "hermes gateway status >/dev/null 2>&1 || pgrep -f 'hermes gateway' >/dev/null"},
 	)

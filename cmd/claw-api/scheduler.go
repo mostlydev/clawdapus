@@ -14,7 +14,7 @@ import (
 	containerapi "github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/client"
-	"github.com/mostlydev/clawdapus/internal/driver/shared"
+	enginedocker "github.com/mostlydev/clawdapus/internal/engine/docker"
 	schedulepkg "github.com/mostlydev/clawdapus/internal/schedule"
 	"github.com/robfig/cron/v3"
 )
@@ -560,7 +560,7 @@ func (s *scheduler) dispatchWithOptions(ctx context.Context, entry *scheduledInv
 
 	execCtx, cancel := context.WithTimeout(ctx, manifestWakeExecTimeout(entry.manifest))
 	defer cancel()
-	stdout, stderr, exitCode, err := shared.ExecInContainer(execCtx, s.docker, target.ID, entry.manifest.Wake.Command)
+	stdout, stderr, exitCode, err := enginedocker.WithClient(s.docker).Exec(execCtx, target.ID, entry.manifest.Wake.Command)
 	if err != nil {
 		detail := err.Error()
 		if ctx.Err() != nil {

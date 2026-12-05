@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -18,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mostlydev/clawdapus/internal/driver"
+	enginedocker "github.com/mostlydev/clawdapus/internal/engine/docker"
 	"github.com/mostlydev/clawdapus/internal/modelfamily"
 	"github.com/mostlydev/clawdapus/internal/pod"
 )
@@ -382,7 +382,7 @@ func loadPinnedCllamaPrices(ctx context.Context) (*modelfamily.Prices, priceSour
 	source := priceSource{Tag: infraCllamaTag}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	idOut, err := exec.CommandContext(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", ref).Output()
+	idOut, err := enginedocker.Command(ctx, "image", "inspect", "--format", "{{.Id}}", ref).Output()
 	imageID := strings.TrimSpace(string(idOut))
 	if err != nil || !regexp.MustCompile(`^sha256:[0-9a-f]{64}$`).MatchString(imageID) {
 		return nil, source, fmt.Errorf("the pinned cllama image %s is not present; run 'claw pull'", ref)
@@ -410,11 +410,11 @@ func loadPinnedCllamaPrices(ctx context.Context) (*modelfamily.Prices, priceSour
 	defer func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		down := exec.CommandContext(cleanupCtx, "docker", "compose", "-p", project, "-f", composeFile, "down", "--remove-orphans")
+		down := enginedocker.Command(cleanupCtx, "compose", "-p", project, "-f", composeFile, "down", "--remove-orphans")
 		down.Env = scrubbedComposeEnv()
 		_ = down.Run()
 	}()
-	run := exec.CommandContext(ctx, "docker", "compose", "-p", project, "-f", composeFile, "run", "--rm", "--no-deps", "-T", "prices")
+	run := enginedocker.Command(ctx, "compose", "-p", project, "-f", composeFile, "run", "--rm", "--no-deps", "-T", "prices")
 	run.Env = scrubbedComposeEnv()
 	var stdout bytes.Buffer
 	run.Stdout = &limitedWriter{w: &stdout, n: modelfamily.MaxPriceExportBytes + 1}
@@ -783,7 +783,7 @@ func loadPinnedPlanCatalog(ctx context.Context, podDir, provider string) (modelf
 	source := priceSource{Tag: infraCllamaTag}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	idOut, err := exec.CommandContext(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", ref).Output()
+	idOut, err := enginedocker.Command(ctx, "image", "inspect", "--format", "{{.Id}}", ref).Output()
 	imageID := strings.TrimSpace(string(idOut))
 	if err != nil || !regexp.MustCompile(`^sha256:[0-9a-f]{64}$`).MatchString(imageID) {
 		return modelfamily.Catalog{}, source, fmt.Errorf("the pinned cllama image is not present; run claw pull")
@@ -819,11 +819,11 @@ func loadPinnedPlanCatalog(ctx context.Context, podDir, provider string) (modelf
 	defer func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		down := exec.CommandContext(cleanupCtx, "docker", "compose", "-p", project, "-f", composeFile, "down", "--remove-orphans")
+		down := enginedocker.Command(cleanupCtx, "compose", "-p", project, "-f", composeFile, "down", "--remove-orphans")
 		down.Env = scrubbedComposeEnv()
 		_ = down.Run()
 	}()
-	run := exec.CommandContext(ctx, "docker", "compose", "-p", project, "-f", composeFile, "run", "--rm", "--no-deps", "-T", "catalog")
+	run := enginedocker.Command(ctx, "compose", "-p", project, "-f", composeFile, "run", "--rm", "--no-deps", "-T", "catalog")
 	run.Env = scrubbedComposeEnv()
 	var stdout bytes.Buffer
 	run.Stdout = &limitedWriter{w: &stdout, n: (1 << 20) + 1}
