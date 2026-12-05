@@ -74,6 +74,13 @@ func runPull(podFile string, hasPod bool) error {
 }
 
 func runPullTarget(target pullTarget, opts pullOptions) error {
+	if !target.HasPod {
+		_, release, err := useImageRuntime("")
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	if target.HasClawfile {
 		if opts.NoRunners {
 			fmt.Println("[claw] runner base refresh skipped (--no-runners)")
@@ -112,6 +119,11 @@ func runPullTarget(target pullTarget, opts pullOptions) error {
 	if err != nil {
 		return err
 	}
+	_, release, err := useImageRuntime(podDir)
+	if err != nil {
+		return err
+	}
+	defer release()
 
 	plans, err := planPodServiceImages(p)
 	if err != nil {
