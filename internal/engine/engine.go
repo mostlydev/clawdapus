@@ -88,9 +88,6 @@ type Capabilities struct {
 	// NativeArm64Only: images must have a linux/arm64 variant; nothing is
 	// emulated implicitly.
 	NativeArm64Only bool
-	// LiveMountRemount: a bind mount can be flipped between read-only and
-	// read-write while the container runs.
-	LiveMountRemount bool
 	// EgressAllowlist: outbound traffic can be limited to named destinations.
 	EgressAllowlist bool
 	// DockerSocketSidecars: sidecars that read the Docker socket can run.
@@ -109,7 +106,6 @@ func CapabilitiesOf(kind Kind) Capabilities {
 		return Capabilities{NativeArm64Only: true}
 	default:
 		return Capabilities{
-			LiveMountRemount:       true,
 			DockerSocketSidecars:   true,
 			SingleFileBindIsolated: true,
 			ManagedHealthScheduler: true,

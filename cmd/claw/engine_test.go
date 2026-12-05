@@ -78,3 +78,45 @@ func TestRuntimeEnvironmentVariableIsHonoured(t *testing.T) {
 		t.Fatalf("got %+v, %v", sel, err)
 	}
 }
+
+// Compose finds containers by project name, which two pod directories can
+// share. Recovery from an unreadable journal must not adopt the other pod.
+func TestComposeContainersBelongToThisPodOnly(t *testing.T) {
+	podA, podB := t.TempDir(), t.TempDir()
+	genA := filepath.Join(podA, "compose.generated.yml")
+	genB := filepath.Join(podB, "compose.generated.yml")
+	for _, path := range []string{genA, genB} {
+		if err := os.WriteFile(path, []byte("services: {}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fromA := podA + "\t" + genA
+
+	if err := composeContainersBelongTo(podA, genA, []string{fromA, fromA}); err != nil {
+		t.Fatalf("own containers: %v", err)
+	}
+	if err := composeContainersBelongTo(podB, genB, []string{fromA}); err == nil || !strings.Contains(err.Error(), "another pod uses the same project name") {
+		t.Fatalf("another pod's container: got %v", err)
+	}
+	if err := composeContainersBelongTo(podA, genA, []string{fromA, podB + "\t" + genB}); err == nil {
+		t.Fatal("one foreign container among own ones must be refused")
+	}
+	if err := composeContainersBelongTo(podA, genA, []string{podA + "\t" + filepath.Join(podA, "other.yml")}); err == nil {
+		t.Fatal("same directory, different compose file must be refused")
+	}
+	if err := composeContainersBelongTo(podA, genA, []string{"\t"}); err == nil {
+		t.Fatal("a container without Compose labels must be refused")
+	}
+	if err := composeContainersBelongTo(podA, genA, []string{podA + "\t" + filepath.Join(podA, "base.yml") + "," + genA}); err != nil {
+		t.Fatalf("generated file among several config files: %v", err)
+	}
+
+	// The pod directory reached through a symlink is the same pod.
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(podA, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := composeContainersBelongTo(link, filepath.Join(link, "compose.generated.yml"), []string{fromA}); err != nil {
+		t.Fatalf("symlinked pod directory: %v", err)
+	}
+}

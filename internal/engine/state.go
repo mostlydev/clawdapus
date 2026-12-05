@@ -139,6 +139,19 @@ func WriteState(podDir string, state State) error {
 	if err := os.Rename(tmp.Name(), filepath.Join(podDir, StateFileName)); err != nil {
 		return fmt.Errorf("write %s: %w", StateFileName, err)
 	}
+	return syncDir(podDir)
+}
+
+// syncDir makes a rename or removal in dir survive a crash.
+func syncDir(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("sync pod directory: %w", err)
+	}
+	defer f.Close()
+	if err := f.Sync(); err != nil {
+		return fmt.Errorf("sync pod directory: %w", err)
+	}
 	return nil
 }
 
@@ -150,10 +163,13 @@ func RemoveState(podDir string) error {
 		return err
 	}
 	defer unlock()
-	if err := os.Remove(filepath.Join(podDir, StateFileName)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := os.Remove(filepath.Join(podDir, StateFileName)); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		return err
 	}
-	return nil
+	return syncDir(podDir)
 }
 
 func lockDir(dir string) (func(), error) {
