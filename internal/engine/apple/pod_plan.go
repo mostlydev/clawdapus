@@ -51,12 +51,13 @@ type PlannedService struct {
 	Ports        []string `json:"ports,omitempty"`
 	ReadOnly     bool     `json:"read_only,omitempty"`
 
-	source     pod.CompiledService
-	args       []string
-	command    []string
-	env        map[string]string
-	files      []fileMount
-	driverType string
+	source      pod.CompiledService
+	args        []string
+	command     []string
+	env         map[string]string
+	files       []fileMount
+	driverType  string
+	waitHealthy bool
 }
 
 var dnsName = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -144,15 +145,27 @@ func PlanPod(compiled *pod.CompiledPod, opts PlanOptions) (*PodPlan, error) {
 		p.Networks = append(p.Networks, NamedResource{Name: name, ID: networks[name]})
 	}
 
+	healthTargets := make(map[string]bool)
 	for _, name := range slices.Sorted(maps.Keys(services)) {
 		service := services[name]
 		var dependencies []string
 		for _, explicit := range service.source.DependsOn {
-			if condition := explicit.Options["condition"]; condition != nil && condition != "service_started" {
+			if condition := explicit.Options["condition"]; condition != nil && condition != "service_started" && condition != "service_healthy" {
 				return nil, fmt.Errorf("service %q: Apple runtime does not support depends_on condition %q", name, condition)
 			}
 			if len(explicit.Options) > 0 && (len(explicit.Options) != 1 || explicit.Options["condition"] == nil) {
 				return nil, fmt.Errorf("service %q: Apple runtime does not support additional depends_on options", name)
+			}
+			if explicit.Options["condition"] == "service_healthy" {
+				dep, err := resolveDependency(explicit.Name, services, byBase)
+				if err != nil {
+					return nil, err
+				}
+				cfg, err := parseReadiness(services[dep])
+				if err != nil || len(cfg.command) == 0 {
+					return nil, fmt.Errorf("Apple service %q depends on %q being healthy, but that service has no enabled healthcheck", name, dep)
+				}
+				healthTargets[dep] = true
 			}
 			dependencies = append(dependencies, explicit.Name)
 		}
@@ -181,6 +194,12 @@ func PlanPod(compiled *pod.CompiledPod, opts PlanOptions) (*PodPlan, error) {
 		service.Dependencies = slices.Compact(dependencies)
 		services[name] = service
 	}
+	for name := range healthTargets {
+		service := services[name]
+		service.waitHealthy = true
+		services[name] = service
+	}
+
 	ordered, err := orderServices(services)
 	if err != nil {
 		return nil, err

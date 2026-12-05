@@ -103,7 +103,7 @@ func (r PodRuntime) ApplyPod(ctx context.Context, ref engine.PodRef, opts engine
 	if r.Plan == nil || r.ResolveImages == nil {
 		return fmt.Errorf("Apple pod apply requires a validated plan and image resolver")
 	}
-	lock, release, err := r.podLock(ref)
+	lock, release, err := r.podLock(ctx, ref)
 	if err != nil {
 		return err
 	}
@@ -148,6 +148,11 @@ func (r PodRuntime) ApplyPod(ctx context.Context, ref engine.PodRef, opts engine
 	if err != nil {
 		return err
 	}
+	def, probes, watch, err := buildWatchDefinition(r.Plan, next.ID)
+	if err != nil {
+		return err
+	}
+	watch = watch && r.StartWatcher != nil
 	artifact, err := json.MarshalIndent(r.Plan, "", "  ")
 	if err != nil {
 		return err
@@ -179,8 +184,26 @@ func (r PodRuntime) ApplyPod(ctx context.Context, ref engine.PodRef, opts engine
 	if err := lock.Write(state); err != nil {
 		return err
 	}
+	if err := stopWatcher(ctx, dir, state.Committed); err != nil {
+		return fmt.Errorf("Apple watcher could not be stopped. Teardown was not started: %w", err)
+	}
 	if err := r.applyGeneration(ctx, dir, state, observed, images, opts.Streams); err != nil {
 		return r.failGeneration(ctx, lock, state, err, opts.Streams)
+	}
+	if watch {
+		root, err := generationDir(dir, next.ID, false)
+		if err == nil {
+			err = writeJSON(filepath.Join(root, watchSpecFile), def)
+		}
+		if err == nil {
+			err = writeJSON(filepath.Join(root, desiredStateFile), def.initialDesired())
+		}
+		if err == nil {
+			err = r.StartWatcher(ctx, dir, next.ID, probes)
+		}
+		if err != nil {
+			return r.failGeneration(ctx, lock, state, fmt.Errorf("start Apple health/restart monitor: %w", err), opts.Streams)
+		}
 	}
 	if err := writeArtifact(filepath.Join(dir, PodArtifactName), append(artifact, '\n')); err != nil {
 		return r.failGeneration(ctx, lock, state, err, opts.Streams)
@@ -275,6 +298,9 @@ func (r PodRuntime) failGeneration(ctx context.Context, lock *engine.PodLock, st
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	var failures []error
+	if err := stopWatcher(cleanup, lock.Dir(), state.Pending); err != nil {
+		failures = append(failures, err)
+	}
 	for i := len(state.Pending.Containers) - 1; i >= 0; i-- {
 		record := state.Pending.Containers[i]
 		items, err := r.list(cleanup)

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 
 	"github.com/mostlydev/clawdapus/internal/engine"
 )
@@ -64,7 +65,7 @@ func labelArgs(args []string, labels map[string]string) []string {
 	return args
 }
 
-func (r PodRuntime) podLock(ref engine.PodRef) (*engine.PodLock, func(), error) {
+func (r PodRuntime) podLock(ctx context.Context, ref engine.PodRef) (*engine.PodLock, func(), error) {
 	dir, err := podArtifactDir(ref)
 	if err != nil {
 		return nil, nil, err
@@ -76,7 +77,7 @@ func (r PodRuntime) podLock(ref engine.PodRef) (*engine.PodLock, func(), error) 
 		}
 		return r.Lock, func() {}, nil
 	}
-	lock, err := engine.LockPod(dir)
+	lock, err := engine.WaitPodLock(ctx, dir)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -164,7 +165,7 @@ func (r PodRuntime) Logs(ctx context.Context, ref engine.PodRef, opts engine.Log
 }
 
 func (r PodRuntime) StopAndVerifyGone(ctx context.Context, ref engine.PodRef, service string, streams engine.Streams) error {
-	_, unlock, err := r.podLock(ref)
+	lock, unlock, err := r.podLock(ctx, ref)
 	if err != nil {
 		return err
 	}
@@ -177,7 +178,19 @@ func (r PodRuntime) StopAndVerifyGone(ctx context.Context, ref engine.PodRef, se
 	if err != nil {
 		return err
 	}
+
+	if !dnsName.MatchString(service) {
+		return fmt.Errorf("invalid Apple service name")
+	}
+	for _, gen := range []*engine.Generation{state.Pending, state.Committed} {
+		if err := disableWatchService(lock.Dir(), gen, service); err != nil {
+			return err
+		}
+	}
 	for _, item := range items {
+		if !containsGenerationContainer(state.Pending, item) && !containsGenerationContainer(state.Committed, item) {
+			return fmt.Errorf("cannot prove Apple service belongs to a journaled generation")
+		}
 		if err := r.removeOwnedContainer(ctx, *state, item, streams); err != nil {
 			return err
 		}
@@ -197,7 +210,12 @@ func (r PodRuntime) removeOwnedContainer(ctx context.Context, state engine.State
 		return fmt.Errorf("could not verify ownership of Apple container %q before removal", id)
 	}
 	if fresh.Status.State == "running" || fresh.Status.State == "stopping" {
-		_, err := r.checked(ctx, PodCommand{Args: []string{"stop", "--time", "10", id}, Streams: streams})
+
+		delay := fresh.Configuration.Labels[stopTimeLabel]
+		if seconds, err := strconv.ParseUint(delay, 10, 32); err != nil || seconds > 86400 {
+			delay = "10"
+		}
+		_, err := r.checked(ctx, PodCommand{Args: []string{"stop", "--time", delay, id}, Streams: streams})
 		if err != nil {
 			fresh, checkErr := r.inspect(ctx, id)
 			if checkErr != nil || !sameContainerOwnership(fresh, item, state) {

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -50,6 +51,15 @@ func sharedHosts(service PlannedService, started map[string]appleContainer) ([]r
 	return hosts, nil
 }
 
+func renderHosts(hosts []resolvedHost) string {
+	var data strings.Builder
+	data.WriteString("127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n")
+	for _, host := range hosts {
+		fmt.Fprintf(&data, "%-15s %s\n", host.IPv4.String(), host.Name)
+	}
+	return data.String()
+}
+
 func (r PodRuntime) startService(ctx context.Context, dir string, state engine.State, service PlannedService, image ResolvedPodImage, started map[string]appleContainer, streams engine.Streams) (appleContainer, error) {
 	var zero appleContainer
 	hosts, err := sharedHosts(service, started)
@@ -60,19 +70,14 @@ func (r PodRuntime) startService(ctx context.Context, dir string, state engine.S
 	if err := os.Mkdir(stage, 0o700); err != nil {
 		return zero, err
 	}
-	var data strings.Builder
-	data.WriteString("127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n")
-	for _, host := range hosts {
-		fmt.Fprintf(&data, "%s %s\n", host.IPv4, host.Name)
-	}
 	hostsFile := filepath.Join(stage, "hosts")
 	if strings.ContainsAny(hostsFile, ":\x00") {
 		return zero, fmt.Errorf("Apple /etc/hosts source cannot contain a colon")
 	}
-	if err := writeArtifact(hostsFile, []byte(data.String())); err != nil {
+	if err := writeArtifact(hostsFile, []byte(renderHosts(hosts))); err != nil {
 		return zero, err
 	}
-	if err := os.Chmod(hostsFile, 0o444); err != nil {
+	if err := os.Chmod(hostsFile, 0o644); err != nil {
 		return zero, err
 	}
 
@@ -94,8 +99,16 @@ func (r PodRuntime) startService(ctx context.Context, dir string, state engine.S
 	if labels == nil {
 		labels = map[string]string{}
 	}
+	// The pod compiler may emit an empty display name for managed services.
+	delete(labels, "claw.pod")
 	maps.Copy(labels, podLabels(state))
 	labels["claw.service"] = service.Name
+	stopSeconds := int64(10)
+	if stop := service.source.StopGracePeriod; stop != "" {
+		duration, _ := time.ParseDuration(stop)
+		stopSeconds = int64((duration + time.Second - 1) / time.Second)
+	}
+	labels[stopTimeLabel] = strconv.FormatInt(stopSeconds, 10)
 	if service.driverType != "" {
 		labels["claw.type"] = service.driverType
 	}
@@ -154,8 +167,10 @@ func (r PodRuntime) startService(ctx context.Context, dir string, state engine.S
 			return zero, err
 		}
 	}
-	if err := r.waitForHealth(ctx, service); err != nil {
-		return zero, err
+	if service.waitHealthy {
+		if err := r.waitForHealth(ctx, service); err != nil {
+			return zero, err
+		}
 	}
 	if err := verifyPublications(ctx, service, item, r.Plan.allowProxyVM, streams); err != nil {
 		return zero, err
@@ -238,7 +253,7 @@ func parseReadiness(s PlannedService) (readinessConfig, error) {
 			continue
 		}
 		duration, err := time.ParseDuration(d.value)
-		if err != nil || duration < 0 || (!d.zero && duration == 0) {
+		if err != nil || duration < 0 || duration > 24*time.Hour || (!d.zero && duration == 0) {
 			return c, fmt.Errorf("invalid Apple healthcheck duration")
 		}
 		*d.dst = duration
@@ -249,17 +264,23 @@ func parseReadiness(s PlannedService) (readinessConfig, error) {
 	return c, nil
 }
 
+func (c readinessConfig) budget() time.Duration {
+	// One extra interval lets the first post-grace attempt begin after a
+	// probe that started just inside the grace period.
+	return max(15*time.Second, c.grace+time.Duration(c.retries+1)*(c.interval+c.timeout))
+}
+
 func (r PodRuntime) waitForHealth(ctx context.Context, service PlannedService) error {
 	cfg, err := parseReadiness(service)
 	if err != nil || len(cfg.command) == 0 {
 		return err
 	}
-	ready, cancel := context.WithTimeout(ctx, 90*time.Second)
+	ready, cancel := context.WithTimeout(ctx, cfg.budget())
 	defer cancel()
 	graceEnd := time.Now().Add(cfg.grace)
 	for failed := 0; failed < cfg.retries; {
 		attempt, cancel := context.WithTimeout(ready, cfg.timeout)
-		_, _, exit, err := r.Exec(attempt, service.ID, cfg.command)
+		exit, err := r.probe(attempt, service.ID, cfg.command)
 		cancel()
 		if err == nil && exit == 0 {
 			return nil

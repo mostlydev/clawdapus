@@ -116,16 +116,23 @@ var composeUpCmd = &cobra.Command{
 		if podFile == "" {
 			podFile = "claw-pod.yml"
 		}
-		return runComposeUp(podFile)
+		return runComposeUpContext(cmd.Context(), podFile)
 	},
 }
 
-func runComposeUp(podFile string) (err error) {
+func runComposeUp(podFile string) error {
+	return runComposeUpContext(context.Background(), podFile)
+}
+
+func runComposeUpContext(ctx context.Context, podFile string) (err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	p, podDir, err := loadPodDefinition(podFile)
 	if err != nil {
 		return err
 	}
-	lock, err := engine.LockPod(podDir)
+	lock, err := engine.WaitPodLock(ctx, podDir)
 	if err != nil {
 		return err
 	}
@@ -139,9 +146,9 @@ func runComposeUp(podFile string) (err error) {
 		return err
 	}
 
-	ctx := context.Background()
 	var compiler []podCompilerImages
-	var appleImages engine.ImageBackend
+	var appleImages *appleCompilerStore
+	pullCommand, buildCommand := "claw pull", "claw build"
 	if podRuntime == engine.Apple {
 		if err := validateAppleUp(p); err != nil {
 			return err
@@ -155,8 +162,9 @@ func runComposeUp(podFile string) (err error) {
 		}
 		backend := newAppleImages()
 		defer backend.Close()
-		appleImages = backend
-		compiler = []podCompilerImages{appleCompilerImages(ctx, backend)}
+		appleImages = &appleCompilerStore{backend: backend, inventory: map[string]engine.ImageInfo{}}
+		compiler = []podCompilerImages{appleImages.functions(ctx)}
+		pullCommand, buildCommand = "claw pull --runtime apple", "claw build --runtime apple"
 		if dashboards.Enabled {
 			fmt.Println("[claw] clawdash is not available on Apple pods; skipping it")
 		}
@@ -178,10 +186,10 @@ func runComposeUp(podFile string) (err error) {
 	}
 	if !composeUpFix {
 		if plan := firstMissingPullPlan(servicePlans); plan != nil {
-			return remediationErrorf("claw pull", "service %q image %q missing locally", plan.ServiceName, plan.ImageRef)
+			return remediationErrorf(pullCommand, "service %q image %q missing locally", plan.ServiceName, plan.ImageRef)
 		}
 		if plan := firstMissingBuildPlan(servicePlans); plan != nil {
-			return remediationErrorf("claw build", "service %q image not built", plan.ServiceName)
+			return remediationErrorf(buildCommand, "service %q image not built", plan.ServiceName)
 		}
 	} else {
 		if firstMissingPullPlan(servicePlans) != nil {
@@ -648,7 +656,7 @@ func runComposeUp(podFile string) (err error) {
 			if !ok {
 
 				if appleImages != nil {
-					info, inspectErr := appleImages.ImageInspect(ctx, svc.Image)
+					info, inspectErr := appleImages.image(ctx, svc.Image)
 					err = inspectErr
 					imageEnv = imageEnvMap(info.Environment)
 				} else {
@@ -1013,7 +1021,11 @@ func runComposeUp(podFile string) (err error) {
 		if err := runtimeStage.Commit(podRuntime); err != nil {
 			fmt.Printf("[claw] warning: could not remove previous runtime dir %s: %v\n", runtimeStage.PreviousPath, err)
 		}
-		fmt.Println("[claw] Apple pod is up. Apple runtime does not restart failed containers automatically.")
+
+		fmt.Println("[claw] Apple pod is up.")
+		if needed, _ := appleMonitorHealth(podDir); needed {
+			fmt.Println("[claw] Apple health and restart policy are monitored while this Mac session is running. After reboot or logout, restart the Apple container service and re-run 'claw up -d'.")
+		}
 		return nil
 	}
 	output, err := pod.EmitCompose(p, results, proxies...)

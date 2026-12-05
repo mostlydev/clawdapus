@@ -79,7 +79,7 @@ var composeHealthCmd = &cobra.Command{
 			}
 
 			clawType := labels["claw.type"]
-			if clawType == "" || (isApple && (info.State == nil || !info.State.Running)) {
+			if clawType == "" || (isApple && (info.State == nil || !info.State.Running || info.State.HealthStatus != "")) {
 				status, detail := nativeContainerStatus(info)
 				fmt.Fprintf(w, "%s\t%s\t%s\n", serviceName, status, detail)
 				continue
@@ -119,6 +119,9 @@ func nativeContainerStatus(info engine.ContainerInfo) (string, string) {
 	}
 
 	if info.State.HealthStatus != "" {
+		if info.State.HealthDetail != "" {
+			return info.State.HealthStatus, info.State.HealthDetail
+		}
 		return info.State.HealthStatus, "native docker healthcheck"
 	}
 

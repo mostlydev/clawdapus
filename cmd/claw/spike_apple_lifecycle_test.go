@@ -5,10 +5,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -32,6 +36,14 @@ func TestSpikeAppleClawPodLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	watcher := filepath.Join(dir, "claw")
+	built, err := exec.CommandContext(ctx, "go", "build", "-o", watcher, ".").CombinedOutput()
+	if err != nil {
+		t.Fatalf("build watcher: %v: %s", err, built)
+	}
+	previousExecutable := appleWatchExecutable
+	appleWatchExecutable = func() (string, error) { return watcher, nil }
+	t.Cleanup(func() { appleWatchExecutable = previousExecutable })
 	// Use scratch names and the selected native image store. Keep the
 	// released image if it was already present before this test.
 	images := apple.NewImageBackend()
@@ -132,6 +144,72 @@ services:
 	if err != nil || code != 0 || !strings.Contains(out, "ok") {
 		t.Fatalf("proxy health from the runner: %d %v %q", code, err, out)
 	}
+	state, err := engine.LoadState(dir)
+	if err != nil || state == nil || state.Committed == nil {
+		t.Fatalf("Apple commit not recorded: %v", err)
+	}
+	gen := state.Committed.ID
+	proxy, err := rt.ListPodContainers(ctx, ref, engine.ContainerListOptions{Services: []string{"cllama"}})
+	if err != nil || len(proxy) != 1 {
+		t.Fatalf("proxy missing: %v %v", proxy, err)
+	}
+	beforeProxy, beforeGuest := appleStartedAt(t, ctx, proxy[0]), appleStartedAt(t, ctx, runner[0])
+	probeUntil(t, ctx, 10*time.Second, func() bool {
+		info, err := rt.InspectContainer(ctx, runner[0])
+		return err == nil && info.State != nil && info.State.HealthStatus == "healthy"
+	}, "runner becomes healthy under its background monitor")
+	// The producer crashes. Its on-failure restart and hostname update must
+	// not restart the consumer or interrupt its agent session.
+	ticker := time.NewTimer(time.Second)
+	select {
+	case <-ticker.C:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if result, err := (engine.ExecRunner{}).Run(ctx, "container", "kill", "--signal", "KILL", proxy[0]); err != nil || result.ExitCode != 0 {
+		t.Fatalf("signal spike proxy: %v, %d", err, result.ExitCode)
+	}
+	probeUntil(t, ctx, 35*time.Second, func() bool {
+		inspected, err := rt.InspectContainer(ctx, proxy[0])
+		if err != nil || inspected.State == nil || !inspected.State.Running || appleStartedAt(t, ctx, proxy[0]) == beforeProxy {
+			return false
+		}
+		out, _, code, err := rt.Exec(ctx, runner[0], []string{"wget", "-qO-", "http://cllama:8080/health"})
+		return err == nil && code == 0 && strings.Contains(out, "ok")
+	}, "proxy restarts and consumer resolves it")
+	if after := appleStartedAt(t, ctx, runner[0]); after != beforeGuest {
+		t.Fatalf("consumer restarted when producer IP changed: %s -> %s", beforeGuest, after)
+	}
+
+	if err := rt.StopAndVerifyGone(ctx, ref, "runner", engine.Streams{}); err != nil {
+		t.Fatal(err)
+	}
+	done, err := rt.ListPodContainers(ctx, ref, engine.ContainerListOptions{All: true, Services: []string{"runner"}})
+	if err != nil || len(done) != 0 {
+		t.Fatalf("expected stop left the consumer present: %v %v", done, err)
+	}
+
+	// Kill only the watcher started by this test, then verify stale health
+	// and replace its receipt with our own PID to exercise safe teardown.
+	pidFile := filepath.Join(dir, ".claw-apple", "gen-"+gen, "watcher.pid")
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 1 || !apple.WatcherReady(dir, gen, pid) {
+		t.Fatal("cannot prove ownership of the test watcher")
+	}
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	probeUntil(t, ctx, 5*time.Second, func() bool {
+		info, err := rt.InspectContainer(ctx, proxy[0])
+		return err == nil && info.State != nil && info.State.HealthStatus == "monitor-stopped"
+	}, "dead watcher stops reporting healthy")
+	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	artifact, err := os.ReadFile(ref.ArtifactPath)
 	if err != nil || bytes.Contains(artifact, []byte("synthetic-fixture-token")) {
 		t.Fatalf("invalid Apple artifact: %v", err)
@@ -164,5 +242,140 @@ services:
 	}
 	if state, err := engine.LoadState(dir); err != nil || state != nil {
 		t.Fatalf("down retained the Apple journal: %v", err)
+	}
+}
+
+func appleStartedAt(t *testing.T, ctx context.Context, id string) string {
+	t.Helper()
+	result, err := (engine.ExecRunner{}).Run(ctx, "container", "inspect", id)
+	if err != nil || result.ExitCode != 0 {
+		t.Fatalf("inspect Apple spike container: %v", err)
+	}
+	var rows []struct {
+		Status struct {
+			StartedDate string `json:"startedDate"`
+		} `json:"status"`
+	}
+	if err := json.Unmarshal(result.Stdout, &rows); err != nil || len(rows) != 1 {
+		t.Fatalf("decode Apple spike inspect: %v", err)
+	}
+	return rows[0].Status.StartedDate
+}
+
+func probeUntil(t *testing.T, ctx context.Context, timeout time.Duration, check func() bool, description string) {
+	t.Helper()
+	until := time.Now().Add(timeout)
+	for !time.Now().After(until) {
+		if check() {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	t.Fatalf("timed out waiting for %s", description)
+}
+
+// Reproduces the watcher/foreground collision with a real crash-loop pod.
+// The first pair deliberately overlaps a transaction to verify the waiting
+// path even if the native watcher starts its next restart a little earlier.
+func TestSpikeAppleCrashLoopLock(t *testing.T) {
+	if err := engine.FirstFailure(engine.Apple, applePreflight(context.Background())); err != nil {
+		t.Skip(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(cache, "claw-apple-crash-lock-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	binary := filepath.Join(dir, "claw")
+	if out, err := exec.CommandContext(ctx, "go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build claw: %v: %s", err, out)
+	}
+	pod := []byte(`services:
+  loop:
+    image: alpine:3.22
+    command: [sh, -c, "sleep 2; exit 1"]
+    restart: always
+`)
+	if err := os.WriteFile(filepath.Join(dir, "claw-pod.yml"), pod, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := func(ctx context.Context, args ...string) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, binary, append([]string{"--runtime", "apple"}, args...)...)
+		cmd.Dir = dir
+		return cmd
+	}
+	t.Cleanup(func() {
+		if state, err := engine.LoadState(dir); err == nil && state != nil {
+			cleanup, stop := context.WithTimeout(context.Background(), 55*time.Second)
+			defer stop()
+			if out, err := command(cleanup, "down").CombinedOutput(); err != nil {
+				t.Errorf("cleanup Apple crash fixture: %v: %s", err, out)
+			}
+		}
+	})
+	check := func(args ...string) {
+		t.Helper()
+		if out, err := command(ctx, args...).CombinedOutput(); err != nil {
+			t.Fatalf("claw %v: %v: %s", args, err, out)
+		}
+	}
+	whileLocked := func(args ...string) {
+		t.Helper()
+		var lock *engine.PodLock
+		probeUntil(t, ctx, 10*time.Second, func() bool {
+			lock, err = engine.LockPod(dir)
+			return err == nil
+		}, "test transaction lock")
+		out := make(chan error, 1)
+		go func() {
+			actual, err := command(ctx, args...).CombinedOutput()
+			if err != nil {
+				err = fmt.Errorf("%w: %s", err, actual)
+			}
+			out <- err
+		}()
+		select {
+		case err := <-out:
+			_ = lock.Close()
+			t.Fatalf("claw %v returned while the lock was held: %v", args, err)
+		case <-time.After(500 * time.Millisecond):
+			if err := lock.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := <-out; err != nil {
+			t.Fatalf("claw %v did not recover after lock release: %v", args, err)
+		}
+	}
+	for i := 0; i < 6; i++ {
+		check("up", "-d")
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(2*time.Second + time.Duration(i%3)*180*time.Millisecond):
+		}
+		switch i {
+		case 0:
+			whileLocked("down")
+		case 1:
+			whileLocked("up", "-d")
+			check("down")
+		default:
+			check("down")
+		}
+		if state, err := engine.LoadState(dir); err != nil || state != nil {
+			t.Fatalf("cycle %d did not finish teardown: %+v %v", i+1, state, err)
+		}
+		t.Logf("crash-loop cycle %d/6: up and down succeeded", i+1)
 	}
 }

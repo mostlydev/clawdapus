@@ -10,7 +10,7 @@ import (
 )
 
 func (r PodRuntime) DownPod(ctx context.Context, ref engine.PodRef, streams engine.Streams) error {
-	lock, release, err := r.podLock(ref)
+	lock, release, err := r.podLock(ctx, ref)
 	if err != nil {
 		return err
 	}
@@ -39,6 +39,12 @@ func (r PodRuntime) DownPod(ctx context.Context, ref engine.PodRef, streams engi
 		if belongsTo(item.Configuration.Labels, *state) &&
 			!containsGenerationContainer(state.Pending, item) && !containsGenerationContainer(state.Committed, item) {
 			return fmt.Errorf("Apple container %q has an unrecorded generation; refusing teardown", id)
+		}
+	}
+
+	for _, gen := range generations {
+		if err := stopWatcher(ctx, dir, gen); err != nil {
+			return err
 		}
 	}
 	removed := map[string]bool{}

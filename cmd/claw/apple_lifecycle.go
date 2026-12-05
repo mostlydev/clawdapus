@@ -68,6 +68,10 @@ func appleLifecycleRefFor(ctx context.Context, source string, allowStale bool) (
 }
 
 func showApplePodStatus(ctx context.Context, ref engine.PodRef) error {
+
+	if needed, healthy := appleMonitorHealth(filepath.Dir(ref.ArtifactPath)); needed && !healthy {
+		fmt.Fprintln(os.Stderr, "[claw] warning: Apple health/restart monitor is not running or its status is stale; re-run 'claw up -d'")
+	}
 	rows, err := (apple.PodRuntime{}).Status(ctx, ref)
 	if err != nil {
 		return err
@@ -79,3 +83,5 @@ func showApplePodStatus(ctx context.Context, ref engine.PodRef) error {
 	}
 	return w.Flush()
 }
+
+func appleMonitorHealth(dir string) (bool, bool) { return apple.PodMonitorHealth(dir) }

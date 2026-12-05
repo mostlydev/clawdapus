@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mostlydev/clawdapus/internal/engine"
 )
@@ -19,6 +20,8 @@ type fakeLifecycle struct {
 	containers map[string]appleContainer
 	networks   map[string]appleNetwork
 	changes    []string
+	probeExit  int
+	probes     int
 }
 
 func (f *fakeLifecycle) RunPodCommand(_ context.Context, c PodCommand) (engine.Result, error) {
@@ -85,6 +88,9 @@ func (f *fakeLifecycle) RunPodCommand(_ context.Context, c PodCommand) (engine.R
 			}
 		}
 		f.containers[obj.Configuration.ID] = obj
+	case "exec":
+		f.probes++
+		return engine.Result{ExitCode: f.probeExit}, nil
 	case "inspect":
 		obj, found := f.containers[a[1]]
 		if !found {
@@ -182,5 +188,54 @@ func TestAppleImageIdentityCheckedBeforeStart(t *testing.T) {
 		if verb == "start" {
 			t.Fatal("wrong image was started")
 		}
+	}
+}
+
+func TestApplyOnlyGatesExplicitHealthyDependencies(t *testing.T) {
+	yml := strings.Replace(twoServices, "image: fake:server", "image: fake:server\n    healthcheck: {test: [CMD, 'false'], interval: 1ms, retries: 1, start_period: 120s}", 1)
+	for _, gate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("wait=%t", gate), func(t *testing.T) {
+			src := yml
+			if gate {
+				src = strings.Replace(src, "depends_on: [server]", "depends_on: {server: {condition: service_healthy}}", 1)
+			}
+			plan, ref, err := testPlan(t, src, PlanOptions{Environment: map[string]string{"FIXTURE": "synthetic"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plan.Services[0].waitHealthy != gate {
+				t.Fatalf("unexpected readiness gate for %s", plan.Services[0].Name)
+			}
+			cfg, err := parseReadiness(plan.Services[0])
+			if err != nil || cfg.budget() <= 120*time.Second {
+				t.Fatalf("long start period not honored: %s, %v", cfg.budget(), err)
+			}
+			// For an explicit gate, return a successful health probe so
+			// the test does not actually wait out the fixture's grace.
+			f := &fakeLifecycle{t: t, ref: ref, containers: map[string]appleContainer{}, networks: map[string]appleNetwork{}}
+			if !gate {
+				f.probeExit = 1
+			}
+			rt := PodRuntime{Runner: f, Plan: plan, ResolveImages: func(_ context.Context, ref string) (ResolvedPodImage, error) {
+				return ResolvedPodImage{Reference: ref, ID: "proof"}, nil
+			}}
+			if err := rt.ApplyPod(context.Background(), ref, engine.ApplyOptions{Detached: true}); err != nil {
+				t.Fatal(err)
+			}
+			if (f.probes > 0) != gate {
+				t.Fatalf("wanted readiness probe %v, got %d probes", gate, f.probes)
+			}
+		})
+	}
+}
+
+func TestAppleOwnershipWithoutOptionalPodDisplayName(t *testing.T) {
+	state, err := engine.NewState(engine.Apple, "", filepath.Join(t.TempDir(), "claw-pod.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := podLabels(state)
+	if _, exists := labels["claw.pod"]; exists || !belongsTo(labels, state) {
+		t.Fatalf("unnamed pod should omit the display label without losing ownership: %v", labels)
 	}
 }

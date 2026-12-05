@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/moby/buildkit/frontend/dockerfile/shell"
 	"github.com/mostlydev/clawdapus/internal/pod"
@@ -37,6 +38,12 @@ func compilePodService(svc pod.CompiledService, opts PlanOptions, networks, volu
 	if svc.Image == "" || strings.HasPrefix(svc.Image, "-") || strings.ContainsAny(svc.Image, "$\t\n ") {
 		return s, fmt.Errorf("Apple runtime requires a resolved image reference; run 'claw build --runtime apple' for build services")
 	}
+	for _, key := range slices.Sorted(maps.Keys(svc.Labels)) {
+		if svc.Labels[key] == "" && key != "claw.pod" {
+			return s, fmt.Errorf("Apple requires a nonempty value for label %q", key)
+		}
+	}
+
 	raw := svc.ComposeFields()
 	for _, key := range slices.Sorted(maps.Keys(svc.ExtraCompose())) {
 		switch key {
@@ -59,6 +66,30 @@ func compilePodService(svc pod.CompiledService, opts PlanOptions, networks, volu
 				return s, fmt.Errorf("Apple %s requires a literal string", key)
 			}
 		}
+	}
+	if stop := svc.StopGracePeriod; stop != "" {
+		duration, err := time.ParseDuration(stop)
+		if err != nil || duration < 0 || duration > 24*time.Hour {
+			return s, fmt.Errorf("invalid Apple stop_grace_period")
+		}
+	}
+	for _, key := range []string{"ports", "volumes", "expose"} {
+		if value, ok := raw[key]; ok && value != nil {
+			switch value.(type) {
+			case []any, []string:
+			default:
+				return s, fmt.Errorf("Apple %s must be a list", key)
+			}
+		}
+	}
+	for _, value := range svc.Expose {
+		port, protocol, _ := strings.Cut(value, "/")
+		if !validPort(port) || (protocol != "" && protocol != "tcp" && protocol != "udp") {
+			return s, fmt.Errorf("Apple expose requires literal numeric ports")
+		}
+	}
+	if _, err := parseRestart(svc.Restart); err != nil {
+		return s, err
 	}
 	// Restart metadata is retained on source. The policy is intentionally
 	// separate from command generation and reconciliation.

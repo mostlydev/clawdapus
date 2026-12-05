@@ -21,7 +21,7 @@ var composeDownCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		lock, err := engine.LockPod(filepath.Dir(source))
+		lock, err := engine.WaitPodLock(cmd.Context(), filepath.Dir(source))
 		if err != nil {
 			return err
 		}

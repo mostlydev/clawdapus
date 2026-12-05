@@ -126,6 +126,7 @@ type ContainerState struct {
 	Running      bool
 	Status       string
 	HealthStatus string
+	HealthDetail string
 }
 
 type RunOptions struct {

@@ -1,12 +1,15 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func noOwner(Kind) (bool, error) { return false, nil }
@@ -191,5 +194,49 @@ func TestConcurrentWritesLeaveAValidJournal(t *testing.T) {
 	state, err := LoadState(dir)
 	if err != nil || state == nil {
 		t.Fatalf("got %+v, %v", state, err)
+	}
+}
+
+func TestWaitPodLockSeparatesForegroundWaitFromBackgroundTry(t *testing.T) {
+	dir := t.TempDir()
+	lock, err := LockPod(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LockPod(dir); !errors.Is(err, syscall.EWOULDBLOCK) {
+		t.Fatalf("background lock did not yield: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		waiter, err := WaitPodLock(ctx, dir)
+		if err == nil {
+			err = waiter.Close()
+		}
+		result <- err
+	}()
+	select {
+	case err := <-result:
+		t.Fatalf("foreground returned while watcher owned the lock: %v", err)
+	case <-time.After(75 * time.Millisecond):
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; err != nil {
+		t.Fatalf("foreground lock did not recover: %v", err)
+	}
+
+	lock, err = LockPod(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	expires, stop := context.WithTimeout(context.Background(), 35*time.Millisecond)
+	defer stop()
+	if _, err := WaitPodLock(expires, dir); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "waiting for the current pod operation") {
+		t.Fatalf("foreground deadline not reported: %v", err)
 	}
 }

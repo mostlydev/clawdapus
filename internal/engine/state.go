@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // StateFileName is the journal written beside claw-pod.yml. It records which
@@ -72,6 +74,33 @@ func LockPod(dir string) (*PodLock, error) {
 		return nil, fmt.Errorf("lock pod directory: %w", err)
 	}
 	return &PodLock{dir: dir, file: f}, nil
+}
+
+// WaitPodLock is for operator lifecycle commands. The watcher still uses
+// LockPod so it never queues behind a foreground transaction, and releases
+// that lock between actions. An operator waits for an in-flight action
+// instead of losing to normal short-lived watcher contention.
+func WaitPodLock(ctx context.Context, dir string) (*PodLock, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	wait, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if err := wait.Err(); err != nil {
+			return nil, fmt.Errorf("waiting for the current pod operation in %q: %w", dir, err)
+		}
+		lock, err := LockPod(dir)
+		if err == nil || (!errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR)) {
+			return lock, err
+		}
+		select {
+		case <-wait.Done():
+		case <-tick.C:
+		}
+	}
 }
 
 func (l *PodLock) Close() error { return l.file.Close() }
@@ -297,7 +326,7 @@ func ResolveUp(podDir string, sel Selection, owns OwnershipProbe) (Kind, error) 
 				}
 				held, probeErr := owns(Docker)
 				if probeErr != nil {
-					return "", fmt.Errorf("verify legacy Docker pod before switching runtimes: %w", probeErr)
+					return "", fmt.Errorf("verify legacy Docker pod before switching runtimes: %w. If you have confirmed that the Docker pod is down, move the stale %s aside and retry", probeErr, ComposeArtifactName)
 				}
 				if held {
 					return "", fmt.Errorf("this pod is still active on Docker; run 'claw down --runtime docker' first")

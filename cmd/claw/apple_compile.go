@@ -32,14 +32,71 @@ func compilerImages(overrides []podCompilerImages) podCompilerImages {
 	return podCompilerImages{imageExistsLocally, inspectClawImage, loadDescriptorFromImage, extractServiceSkillFromImage}
 }
 
-func appleCompilerImages(ctx context.Context, images engine.ImageBackend) podCompilerImages {
+type appleCompilerStore struct {
+	backend   engine.ImageBackend
+	inventory map[string]engine.ImageInfo
+}
+
+func (s *appleCompilerStore) image(ctx context.Context, ref string) (engine.ImageInfo, error) {
+	if info, ok := s.inventory[ref]; ok {
+		return info, nil
+	}
+	info, err := s.backend.ImageInspect(ctx, ref)
+	if err != nil {
+		return info, err
+	}
+	if info.ID == "" {
+		return info, fmt.Errorf("Apple store returned no image identity for %q", ref)
+	}
+	s.inventory[ref] = info
+	return info, nil
+}
+
+func (s *appleCompilerStore) recheck(ctx context.Context, ref string) error {
+	pinned, err := s.image(ctx, ref)
+	if err != nil {
+		return err
+	}
+	now, err := s.backend.ImageInspect(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if now.ID != pinned.ID {
+		return fmt.Errorf("Apple image %q changed during pod compilation; retry with a stable tag", ref)
+	}
+	return nil
+}
+
+func (s *appleCompilerStore) functions(ctx context.Context) podCompilerImages {
 	return podCompilerImages{
-		exists:  func(ref string) bool { return images.ImageExists(ctx, ref) },
-		inspect: func(ref string) (*inspect.ClawInfo, error) { return inspect.InspectFrom(ctx, images, ref) },
-		descriptor: func(ref, path string) (*describe.ServiceDescriptor, error) {
-			return describe.LoadFromRuntimeImage(ctx, images, ref, path)
+		exists: func(ref string) bool { _, err := s.image(ctx, ref); return err == nil },
+		inspect: func(ref string) (*inspect.ClawInfo, error) {
+			info, err := s.image(ctx, ref)
+			if err != nil {
+				return nil, err
+			}
+			return inspect.ParseLabels(info.Labels), nil
 		},
-		skill: func(ref, path string) ([]byte, error) { return runtime.ExtractServiceSkillFrom(ctx, images, ref, path) },
+		descriptor: func(ref, file string) (*describe.ServiceDescriptor, error) {
+			if err := s.recheck(ctx, ref); err != nil {
+				return nil, err
+			}
+			value, err := describe.LoadFromRuntimeImage(ctx, s.backend, ref, file)
+			if identityErr := s.recheck(ctx, ref); identityErr != nil {
+				return nil, identityErr
+			}
+			return value, err
+		},
+		skill: func(ref, file string) ([]byte, error) {
+			if err := s.recheck(ctx, ref); err != nil {
+				return nil, err
+			}
+			value, err := runtime.ExtractServiceSkillFrom(ctx, s.backend, ref, file)
+			if identityErr := s.recheck(ctx, ref); identityErr != nil {
+				return nil, identityErr
+			}
+			return value, err
+		},
 	}
 }
 
@@ -63,14 +120,14 @@ func validateAppleUp(p *pod.Pod) error {
 		if svc.IsPerRun() {
 			return fmt.Errorf("service %q uses claw runs, which does not support Apple pods; use --runtime docker", name)
 		}
-		if svc.Claw != nil && svc.Claw.ClawAPIMode != "" {
+		if svc != nil && svc.Claw != nil && svc.Claw.ClawAPIMode != "" {
 			return fmt.Errorf("service %q uses claw-api, which does not support Apple pods; use --runtime docker", name)
 		}
 	}
 	return nil
 }
 
-func applyAppleCompiledPod(ctx context.Context, state engine.State, lock *engine.PodLock, compiled *pod.CompiledPod, results map[string]*driver.MaterializeResult, resolved map[string]*driver.ResolvedClaw, drivers map[string]driver.Driver, proxies []pod.CllamaProxyConfig, tools map[string][]describe.ToolSpec, memory map[string]*resolvedMemorySubscription, runtimeEnv map[string]string, images engine.ImageBackend, allowVM bool) (bool, error) {
+func applyAppleCompiledPod(ctx context.Context, state engine.State, lock *engine.PodLock, compiled *pod.CompiledPod, results map[string]*driver.MaterializeResult, resolved map[string]*driver.ResolvedClaw, drivers map[string]driver.Driver, proxies []pod.CllamaProxyConfig, tools map[string][]describe.ToolSpec, memory map[string]*resolvedMemorySubscription, runtimeEnv map[string]string, images *appleCompilerStore, allowVM bool) (bool, error) {
 	trusted := map[string]bool{}
 	runtimeDir := filepath.Join(filepath.Dir(state.PodPath), ".claw-runtime")
 	// Driver-materialized contracts are generated under this tree. Only
@@ -130,9 +187,9 @@ func applyAppleCompiledPod(ctx context.Context, state engine.State, lock *engine
 		return false, err
 	}
 
-	runtime := apple.PodRuntime{Plan: plan, Lock: lock}
+	runtime := apple.PodRuntime{Plan: plan, Lock: lock, StartWatcher: launchAppleWatch}
 	runtime.ResolveImages = func(ctx context.Context, ref string) (apple.ResolvedPodImage, error) {
-		info, err := images.ImageInspect(ctx, ref)
+		info, err := images.image(ctx, ref)
 		if err != nil {
 			return apple.ResolvedPodImage{}, fmt.Errorf("inspect %q in Apple store (run 'claw pull --runtime apple' or 'claw build --runtime apple'): %w", ref, err)
 		}

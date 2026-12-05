@@ -12,6 +12,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/mostlydev/clawdapus/internal/engine"
 )
@@ -38,7 +40,8 @@ type PodRuntime struct {
 	// store before the lifecycle makes any runtime changes.
 	ResolveImages func(context.Context, string) (ResolvedPodImage, error)
 	// Verify is the driver post-apply check for a newly started service.
-	Verify func(context.Context, string, string) error
+	Verify       func(context.Context, string, string) error
+	StartWatcher WatchLauncher
 }
 
 // ResolvedPodImage names the local image and the identity expected in the
@@ -53,6 +56,16 @@ type execPodRunner struct{}
 func (execPodRunner) RunPodCommand(ctx context.Context, request PodCommand) (engine.Result, error) {
 	var stdout, stderr bytes.Buffer
 	cmd := (engine.ExecRunner{}).Command(ctx, "container", request.Args...)
+
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	cmd.WaitDelay = 2 * time.Second
 	cmd.Stdin = request.Streams.Stdin
 	cmd.Stdout, cmd.Stderr = request.Streams.Stdout, request.Streams.Stderr
 	if cmd.Stdout == nil {
@@ -113,8 +126,9 @@ type appleContainer struct {
 		Labels map[string]string `json:"labels"`
 	} `json:"configuration"`
 	Status struct {
-		State    string            `json:"state"`
-		Networks []appleAttachment `json:"networks"`
+		State       string            `json:"state"`
+		StartedDate time.Time         `json:"startedDate"`
+		Networks    []appleAttachment `json:"networks"`
 	} `json:"status"`
 }
 
@@ -176,7 +190,9 @@ func (r PodRuntime) InspectContainer(ctx context.Context, id string) (engine.Con
 	if err != nil {
 		return engine.ContainerInfo{}, err
 	}
-	return item.info(), nil
+	info := item.info()
+	observeWatchHealth(item, &info)
+	return info, nil
 }
 
 func (r PodRuntime) OpenContainers() (engine.ContainerSession, error) { return r, nil }
@@ -230,6 +246,7 @@ const (
 	serviceLabel    = "claw.apple-service"
 	generationLabel = "claw.generation"
 	specHashLabel   = "claw.spec-hash"
+	stopTimeLabel   = "claw.apple-stop-seconds"
 )
 
 func belongsTo(labels map[string]string, state engine.State) bool {
@@ -238,10 +255,15 @@ func belongsTo(labels map[string]string, state engine.State) bool {
 }
 
 func podLabels(state engine.State) map[string]string {
-	return map[string]string{
+	labels := map[string]string{
 		managedLabel: "clawdapus", podIDLabel: state.PodID, podPathLabel: state.PodPath,
-		"claw.pod": state.PodName,
 	}
+	// An ordinary Compose pod need not have an x-claw display name.
+	// Apple rejects --label key=, while ownership never depends on it.
+	if state.PodName != "" {
+		labels["claw.pod"] = state.PodName
+	}
+	return labels
 }
 
 func (r PodRuntime) observedPodContainers(ctx context.Context, state engine.State, opts engine.ContainerListOptions) ([]appleContainer, error) {

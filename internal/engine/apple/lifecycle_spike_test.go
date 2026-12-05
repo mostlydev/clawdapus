@@ -56,7 +56,8 @@ services:
       interval: 200ms
   consumer:
     image: alpine:3.22
-    depends_on: [producer]
+    depends_on:
+      producer: {condition: service_healthy}
     read_only: true
     volumes:
       - %q
