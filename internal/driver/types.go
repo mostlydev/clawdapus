@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"strings"
 
+	"github.com/mostlydev/clawdapus/internal/engine"
 	"github.com/mostlydev/clawdapus/internal/schedule"
 )
 
@@ -244,11 +245,13 @@ type Healthcheck struct {
 
 type PostApplyOpts struct {
 	ContainerID string
+	Runtime     engine.ContainerOpener
 }
 
 type ContainerRef struct {
 	ContainerID string
 	ServiceName string
+	Runtime     engine.ContainerOpener
 }
 
 type Health struct {

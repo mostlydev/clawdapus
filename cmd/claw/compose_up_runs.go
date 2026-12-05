@@ -13,6 +13,7 @@ import (
 
 	"github.com/mostlydev/clawdapus/internal/cllama"
 	"github.com/mostlydev/clawdapus/internal/driver"
+	enginedocker "github.com/mostlydev/clawdapus/internal/engine/docker"
 	"github.com/mostlydev/clawdapus/internal/pod"
 	"github.com/mostlydev/clawdapus/internal/runs"
 )
@@ -153,7 +154,7 @@ func resolveRunContent(name, podDir string, home *pod.RunHome) ([]runs.ContentMo
 // every worker an anonymous writable volume, breaking the tmpfs-only worker
 // contract and outliving the run.
 func rejectImageVolumes(name, imageRef string) error {
-	out, err := osexec.Command("docker", "image", "inspect", "--format", "{{json .Config.Volumes}}", imageRef).Output()
+	out, err := enginedocker.Command(context.Background(), "image", "inspect", "--format", "{{json .Config.Volumes}}", imageRef).Output()
 	if err != nil {
 		return fmt.Errorf("service %q: inspect image volumes: %w", name, err)
 	}

@@ -1,10 +1,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
-	"os"
-	"os/exec"
 
+	"github.com/mostlydev/clawdapus/internal/engine"
+	enginedocker "github.com/mostlydev/clawdapus/internal/engine/docker"
 	"github.com/spf13/cobra"
 )
 
@@ -17,10 +18,7 @@ var composePsCmd = &cobra.Command{
 			return err
 		}
 
-		dockerCmd := exec.Command("docker", "compose", "-f", generatedPath, "ps")
-		dockerCmd.Stdout = os.Stdout
-		dockerCmd.Stderr = os.Stderr
-		if err := dockerCmd.Run(); err != nil {
+		if err := enginedocker.ShowPodStatus(context.Background(), engine.PodRef{ArtifactPath: generatedPath}, cliOutput()); err != nil {
 			return fmt.Errorf("docker compose ps failed: %w", err)
 		}
 		return nil

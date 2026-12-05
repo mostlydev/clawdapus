@@ -4,19 +4,15 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
-	"strings"
 	"text/tabwriter"
-
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/client"
-	"github.com/spf13/cobra"
 
 	"github.com/mostlydev/clawdapus/internal/driver"
 	_ "github.com/mostlydev/clawdapus/internal/driver/hermes"
 	_ "github.com/mostlydev/clawdapus/internal/driver/nanobot"
 	_ "github.com/mostlydev/clawdapus/internal/driver/openclaw"
 	_ "github.com/mostlydev/clawdapus/internal/driver/picoclaw"
+	"github.com/mostlydev/clawdapus/internal/engine"
+	"github.com/spf13/cobra"
 )
 
 var composeHealthCmd = &cobra.Command{
@@ -28,19 +24,18 @@ var composeHealthCmd = &cobra.Command{
 			return err
 		}
 
-		// Get all container IDs from compose
-		out, err := exec.Command("docker", "compose", "-f", generatedPath, "ps", "-q").Output()
+		ctx := context.Background()
+		ids, err := dockerRuntime.ListPodContainers(ctx, engine.PodRef{ArtifactPath: generatedPath}, engine.ContainerListOptions{})
 		if err != nil {
 			return fmt.Errorf("docker compose ps: %w", err)
 		}
 
-		ids := strings.Fields(strings.TrimSpace(string(out)))
 		if len(ids) == 0 {
 			fmt.Println("No running containers found.")
 			return nil
 		}
 
-		cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+		cli, err := dockerRuntime.OpenContainers()
 		if err != nil {
 			return fmt.Errorf("docker client: %w", err)
 		}
@@ -50,16 +45,13 @@ var composeHealthCmd = &cobra.Command{
 		fmt.Fprintln(w, "SERVICE\tSTATUS\tDETAIL")
 
 		for _, id := range ids {
-			info, err := cli.ContainerInspect(context.Background(), id)
+			info, err := cli.InspectContainer(ctx, id)
 			if err != nil {
 				fmt.Fprintf(w, "%s\t%s\t%s\n", shortContainerID(id), "error", fmt.Sprintf("inspect failed: %v", err))
 				continue
 			}
 
-			labels := map[string]string{}
-			if info.Config != nil && info.Config.Labels != nil {
-				labels = info.Config.Labels
-			}
+			labels := info.Labels
 
 			serviceName := labels["claw.service"]
 			if serviceName == "" {
@@ -85,6 +77,7 @@ var composeHealthCmd = &cobra.Command{
 			h, err := d.HealthProbe(driver.ContainerRef{
 				ContainerID: id,
 				ServiceName: serviceName,
+				Runtime:     dockerRuntime,
 			})
 			if err != nil {
 				fmt.Fprintf(w, "%s\t%s\t%s\n", serviceName, "error", err.Error())
@@ -103,13 +96,13 @@ var composeHealthCmd = &cobra.Command{
 	},
 }
 
-func nativeContainerStatus(info types.ContainerJSON) (string, string) {
+func nativeContainerStatus(info engine.ContainerInfo) (string, string) {
 	if info.State == nil {
 		return "unknown", "state unavailable"
 	}
 
-	if info.State.Health != nil && info.State.Health.Status != "" {
-		return info.State.Health.Status, "native docker healthcheck"
+	if info.State.HealthStatus != "" {
+		return info.State.HealthStatus, "native docker healthcheck"
 	}
 
 	if info.State.Running {

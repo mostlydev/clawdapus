@@ -1,14 +1,11 @@
 package runtime
 
 import (
-	"archive/tar"
 	"context"
 	"fmt"
-	"io"
 	"strings"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/client"
+	enginedocker "github.com/mostlydev/clawdapus/internal/engine/docker"
 	"github.com/mostlydev/clawdapus/internal/skillmd"
 )
 
@@ -44,44 +41,5 @@ func GenerateServiceSkillFallback(target string, ports []string) string {
 // Creates a temporary container (without starting it), copies the file out,
 // then removes the container.
 func ExtractServiceSkill(imageRef string, skillEmitPath string) ([]byte, error) {
-	docker, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
-	if err != nil {
-		return nil, fmt.Errorf("create docker client: %w", err)
-	}
-	defer docker.Close()
-
-	ctx := context.Background()
-
-	// Create a temporary container (don't start it)
-	resp, err := docker.ContainerCreate(ctx, &container.Config{Image: imageRef}, nil, nil, nil, "")
-	if err != nil {
-		return nil, fmt.Errorf("create temp container from %q: %w", imageRef, err)
-	}
-	defer docker.ContainerRemove(ctx, resp.ID, container.RemoveOptions{})
-
-	// Copy the file from the container
-	reader, _, err := docker.CopyFromContainer(ctx, resp.ID, skillEmitPath)
-	if err != nil {
-		return nil, fmt.Errorf("copy %q from %q: %w", skillEmitPath, imageRef, err)
-	}
-	defer reader.Close()
-
-	// Read from tar stream
-	tr := tar.NewReader(reader)
-	for {
-		header, err := tr.Next()
-		if err == io.EOF {
-			return nil, fmt.Errorf("file %q not found in tar stream from %q", skillEmitPath, imageRef)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("read tar from %q: %w", imageRef, err)
-		}
-		if header.Typeflag == tar.TypeReg {
-			content, err := io.ReadAll(tr)
-			if err != nil {
-				return nil, fmt.Errorf("read file %q from %q: %w", skillEmitPath, imageRef, err)
-			}
-			return content, nil
-		}
-	}
+	return enginedocker.ExtractServiceSkill(context.Background(), imageRef, skillEmitPath)
 }

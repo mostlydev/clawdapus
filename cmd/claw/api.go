@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
+	enginedocker "github.com/mostlydev/clawdapus/internal/engine/docker"
 	schedulepkg "github.com/mostlydev/clawdapus/internal/schedule"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -230,7 +230,7 @@ func runClawAPIComposeCommandDefault(timeout time.Duration, args ...string) ([]b
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd := enginedocker.Command(ctx, args...)
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() == context.DeadlineExceeded {
 		return out, fmt.Errorf("timed out after %s", timeout)

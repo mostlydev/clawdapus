@@ -1,9 +1,8 @@
 package main
 
 import (
+	"context"
 	"fmt"
-	"os"
-	"os/exec"
 	"path/filepath"
 
 	"github.com/mostlydev/clawdapus/internal/engine"
@@ -27,10 +26,7 @@ var composeDownCmd = &cobra.Command{
 		}
 		defer release()
 
-		dockerCmd := exec.Command("docker", "compose", "-f", generatedPath, "down")
-		dockerCmd.Stdout = os.Stdout
-		dockerCmd.Stderr = os.Stderr
-		if err := dockerCmd.Run(); err != nil {
+		if err := dockerRuntime.DownPod(context.Background(), engine.PodRef{ArtifactPath: generatedPath}, cliOutput()); err != nil {
 			return fmt.Errorf("docker compose down failed: %w", err)
 		}
 		if err := afterDown(); err != nil {

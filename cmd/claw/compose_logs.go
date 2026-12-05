@@ -1,10 +1,10 @@
 package main
 
 import (
+	"context"
 	"fmt"
-	"os"
-	"os/exec"
 
+	"github.com/mostlydev/clawdapus/internal/engine"
 	"github.com/spf13/cobra"
 )
 
@@ -19,16 +19,8 @@ var composeLogsCmd = &cobra.Command{
 			return err
 		}
 
-		composeArgs := []string{"compose", "-f", generatedPath, "logs"}
-		if composeLogsFollow {
-			composeArgs = append(composeArgs, "-f")
-		}
-		composeArgs = append(composeArgs, args...)
-
-		dockerCmd := exec.Command("docker", composeArgs...)
-		dockerCmd.Stdout = os.Stdout
-		dockerCmd.Stderr = os.Stderr
-		if err := dockerCmd.Run(); err != nil {
+		opts := engine.LogOptions{Follow: composeLogsFollow, Services: args, Streams: cliOutput()}
+		if err := dockerRuntime.Logs(context.Background(), engine.PodRef{ArtifactPath: generatedPath}, opts); err != nil {
 			return fmt.Errorf("docker compose logs failed: %w", err)
 		}
 		return nil

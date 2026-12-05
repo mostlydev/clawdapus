@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/client"
 	"github.com/mostlydev/clawdapus/internal/driver"
 	"github.com/mostlydev/clawdapus/internal/driver/shared"
 	"github.com/mostlydev/clawdapus/internal/health"
@@ -263,13 +262,13 @@ func (d *Driver) PostApply(rc *driver.ResolvedClaw, opts driver.PostApplyOpts) e
 		return fmt.Errorf("openclaw driver: post-apply check failed: no container ID")
 	}
 
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := shared.OpenContainers(opts.Runtime)
 	if err != nil {
 		return fmt.Errorf("openclaw driver: post-apply failed to create docker client: %w", err)
 	}
 	defer cli.Close()
 
-	info, err := cli.ContainerInspect(context.Background(), opts.ContainerID)
+	info, err := cli.InspectContainer(context.Background(), opts.ContainerID)
 	if err != nil {
 		return fmt.Errorf("openclaw driver: post-apply container inspect failed: %w", err)
 	}
@@ -290,7 +289,7 @@ func (d *Driver) HealthProbe(ref driver.ContainerRef) (*driver.Health, error) {
 		return &driver.Health{OK: false, Detail: "no container ID"}, nil
 	}
 
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := shared.OpenContainers(ref.Runtime)
 	if err != nil {
 		return nil, fmt.Errorf("openclaw driver: health probe failed to create docker client: %w", err)
 	}
@@ -299,7 +298,7 @@ func (d *Driver) HealthProbe(ref driver.ContainerRef) (*driver.Health, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	info, err := cli.ContainerInspect(ctx, ref.ContainerID)
+	info, err := cli.InspectContainer(ctx, ref.ContainerID)
 	if err != nil {
 		return &driver.Health{OK: false, Detail: fmt.Sprintf("container inspect failed: %v", err)}, nil
 	}
@@ -315,7 +314,7 @@ func (d *Driver) HealthProbe(ref driver.ContainerRef) (*driver.Health, error) {
 	// the CLI health RPC requires. A failed request or an unrecognized response
 	// falls back to the CLI for compatibility with older OpenClaw images. A
 	// valid ready:false response is authoritative and must not be masked.
-	stdout, _, exitCode, execErr := shared.ExecInContainer(ctx, cli, ref.ContainerID, []string{
+	stdout, _, exitCode, execErr := cli.Exec(ctx, ref.ContainerID, []string{
 		"curl", "-fsS", "--max-time", "2", "http://localhost:18789/readyz",
 	})
 	if execErr == nil && exitCode == 0 {
@@ -324,7 +323,7 @@ func (d *Driver) HealthProbe(ref driver.ContainerRef) (*driver.Health, error) {
 		}
 	}
 
-	stdout, stderr, exitCode, err := shared.ExecInContainer(ctx, cli, ref.ContainerID, []string{
+	stdout, stderr, exitCode, err := cli.Exec(ctx, ref.ContainerID, []string{
 		"openclaw", "health", "--json",
 	})
 	if err != nil {

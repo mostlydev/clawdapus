@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -28,6 +27,8 @@ import (
 	"github.com/mostlydev/clawdapus/internal/describe"
 	"github.com/mostlydev/clawdapus/internal/driver"
 	"github.com/mostlydev/clawdapus/internal/driver/shared"
+	"github.com/mostlydev/clawdapus/internal/engine"
+	enginedocker "github.com/mostlydev/clawdapus/internal/engine/docker"
 	"github.com/mostlydev/clawdapus/internal/inspect"
 	"github.com/mostlydev/clawdapus/internal/modelfamily"
 	"github.com/mostlydev/clawdapus/internal/persona"
@@ -88,7 +89,7 @@ var (
 	runRuntimeDescriptorCommand  = runRuntimeDescriptorCommandDefault
 	refreshRuntimeDescriptor     = refreshRuntimeDescriptorDefault
 	loadDescriptorFromFile       = describe.LoadFromFile
-	loadDescriptorFromImage      = describe.LoadFromImage
+	loadDescriptorFromImage      = loadRuntimeDescriptorFromImage
 	loadDescriptorFromBuildCtx   = describe.LoadFromBuildContext
 	resolveBuildContextFile      = describe.ResolveBuildContextFile
 	loadDockerfileMetadata       = inspect.LoadFromDockerfile
@@ -998,8 +999,8 @@ func runComposeUp(podFile string) (err error) {
 
 	runtimeConsumers := runtimeConsumerServices(resolvedClaws, proxies, p.ClawAPI, p.Clawdash)
 	if composeUpDetach && len(runtimeConsumers) > 0 {
-		recreateArgs := append([]string{"compose", "-f", generatedPath, "up", "-d", "--force-recreate"}, runtimeConsumers...)
-		if err := runComposeDockerCommand(recreateArgs...); err != nil {
+		opts := engine.ApplyOptions{Detached: true, ForceRecreate: true, Services: runtimeConsumers, Streams: cliOutput()}
+		if err := composeRuntime().ApplyPod(context.Background(), engine.PodRef{ArtifactPath: generatedPath}, opts); err != nil {
 			return fmt.Errorf("docker compose force-recreate failed: %w", err)
 		}
 	}
@@ -1013,7 +1014,7 @@ func runComposeUp(podFile string) (err error) {
 				return fmt.Errorf("service %q: failed to resolve container ID(s): %w", generatedService, err)
 			}
 			for _, containerID := range containerIDs {
-				if err := d.PostApply(rc, driver.PostApplyOpts{ContainerID: containerID}); err != nil {
+				if err := d.PostApply(rc, driver.PostApplyOpts{ContainerID: containerID, Runtime: dockerRuntime}); err != nil {
 					return fmt.Errorf("service %q: post-apply verification failed: %w", generatedService, err)
 				}
 				fmt.Printf("[claw] %s (%s): post-apply verified\n", generatedService, shortContainerIDForPostApply(containerID))
@@ -4216,8 +4217,7 @@ func stripLLMKeys(env map[string]string) {
 }
 
 func inspectImageEnv(imageRef string) (map[string]string, error) {
-	cmd := exec.Command("docker", "image", "inspect", "--format", "{{json .Config.Env}}", imageRef)
-	out, err := cmd.Output()
+	out, err := enginedocker.OutputCLI(context.Background(), "image", "inspect", "--format", "{{json .Config.Env}}", imageRef)
 	if err != nil {
 		return nil, fmt.Errorf("docker image inspect %q: %w", imageRef, err)
 	}
@@ -4968,12 +4968,11 @@ func mergedPorts(expose, ports []string) []string {
 }
 
 func resolveContainerIDs(composePath, serviceName string) ([]string, error) {
-	cmd := exec.Command("docker", "compose", "-f", composePath, "ps", "-q", serviceName)
-	out, err := cmd.Output()
+	opts := engine.ContainerListOptions{Services: []string{serviceName}}
+	ids, err := dockerRuntime.ListPodContainers(context.Background(), engine.PodRef{ArtifactPath: composePath}, opts)
 	if err != nil {
 		return nil, fmt.Errorf("docker compose ps: %w", err)
 	}
-	ids := strings.Fields(string(out))
 	if len(ids) == 0 {
 		return nil, fmt.Errorf("no container found for service %q", serviceName)
 	}
@@ -5455,32 +5454,20 @@ func buildScalarString(v interface{}) (string, error) {
 }
 
 func dockerBuildTaggedImageDefault(imageRef, dockerfilePath, contextDir string, args map[string]buildArgValue, target string) error {
-	cmdArgs := []string{"build", "-t", imageRef, "-f", dockerfilePath}
-	if strings.TrimSpace(target) != "" {
-		cmdArgs = append(cmdArgs, "--target", strings.TrimSpace(target))
-	}
 	keys := make([]string, 0, len(args))
 	for k := range args {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	opts := engine.ImageBuildOptions{
+		Tag: imageRef, Dockerfile: dockerfilePath, ContextDir: contextDir,
+		Target: strings.TrimSpace(target), Streams: cliOutput(),
+	}
 	for _, key := range keys {
 		arg := args[key]
-		if arg.Passthrough {
-			cmdArgs = append(cmdArgs, "--build-arg", key)
-			continue
-		}
-		cmdArgs = append(cmdArgs, "--build-arg", key+"="+arg.Value)
+		opts.BuildArgs = append(opts.BuildArgs, engine.BuildArg{Name: key, Value: arg.Value, Inherit: arg.Passthrough})
 	}
-	cmdArgs = append(cmdArgs, contextDir)
-
-	cmd := exec.Command("docker", cmdArgs...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return err
-	}
-	return nil
+	return enginedocker.BuildTaggedImage(context.Background(), opts)
 }
 
 // ensurePersistentCllamaDir creates a persistent directory at podDir/<name> that
@@ -5587,7 +5574,7 @@ func ensureImage(imageRef, name, dockerfilePath, contextDir string) error {
 
 	fmt.Printf("[claw] building %s image (first time only)\n", name)
 
-	if err := runInfraDockerCommand("pull", imageRef); err == nil {
+	if err := pullDockerImage(imageRef); err == nil {
 		return nil
 	}
 
@@ -5612,22 +5599,15 @@ func ensureImage(imageRef, name, dockerfilePath, contextDir string) error {
 }
 
 func runInfraDockerCommandDefault(args ...string) error {
-	cmd := exec.Command("docker", args...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
+	return enginedocker.RunCLI(context.Background(), cliOutput(), args...)
 }
 
 func runComposeDockerCommandDefault(args ...string) error {
-	cmd := exec.Command("docker", args...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
+	return enginedocker.RunCLI(context.Background(), cliOutput(), args...)
 }
 
 func runRuntimeDescriptorCommandDefault(args ...string) ([]byte, error) {
-	cmd := exec.Command("docker", args...)
-	return cmd.CombinedOutput()
+	return enginedocker.Command(context.Background(), args...).CombinedOutput()
 }
 
 func warnRunnerBaseDrift(podFile string, plans []plannedServiceImage) {

@@ -9,10 +9,32 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/mostlydev/clawdapus/internal/describe"
 	"github.com/mostlydev/clawdapus/internal/engine"
+	enginedocker "github.com/mostlydev/clawdapus/internal/engine/docker"
 )
 
 var runtimeFlag string
+var dockerRuntime engine.Backend = enginedocker.Backend{}
+
+// composeRuntime retains the command injection used by the Compose compiler
+// tests while the production backend uses the existing Docker CLI.
+func composeRuntime() engine.PodBackend {
+	return enginedocker.Backend{StreamCommand: runComposeDockerCommand}
+}
+
+func pullDockerImage(ref string) error {
+	backend := enginedocker.Backend{StreamCommand: runInfraDockerCommand}
+	return backend.ImagePull(context.Background(), ref, cliOutput())
+}
+
+func loadRuntimeDescriptorFromImage(imageRef, path string) (*describe.ServiceDescriptor, error) {
+	return describe.LoadFromRuntimeImage(context.Background(), dockerRuntime, imageRef, path)
+}
+
+func cliOutput() engine.Streams {
+	return engine.Streams{Stdout: os.Stdout, Stderr: os.Stderr}
+}
 
 func init() {
 	rootCmd.PersistentFlags().StringVar(&runtimeFlag, "runtime", "", "Container runtime: auto, docker or apple (default: $"+engine.EnvVar+", then auto)")
@@ -87,11 +109,11 @@ func podOwnershipProbe(podDir string) engine.OwnershipProbe {
 		if _, err := os.Stat(generatedPath); err != nil {
 			return false, nil
 		}
-		out, err := exec.Command("docker", "compose", "-f", generatedPath, "ps", "-a", "-q").Output()
+		ctx := context.Background()
+		ids, err := dockerRuntime.ListPodContainers(ctx, engine.PodRef{ArtifactPath: generatedPath}, engine.ContainerListOptions{All: true})
 		if err != nil {
 			return false, fmt.Errorf("docker compose ps: %w", err)
 		}
-		ids := strings.Fields(string(out))
 		if len(ids) == 0 {
 			return false, nil
 		}
@@ -99,7 +121,7 @@ func podOwnershipProbe(podDir string) engine.OwnershipProbe {
 		// directories can share one. Each container must also say it was
 		// created from this directory's generated file.
 		format := `{{index .Config.Labels "` + composeWorkingDirLabel + `"}}` + "\t" + `{{index .Config.Labels "` + composeConfigFilesLabel + `"}}`
-		out, err = exec.Command("docker", append([]string{"inspect", "--format", format}, ids...)...).Output()
+		out, err := enginedocker.OutputCLI(ctx, append([]string{"inspect", "--format", format}, ids...)...)
 		if err != nil {
 			return false, fmt.Errorf("docker inspect: %w", err)
 		}

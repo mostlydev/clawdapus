@@ -1,10 +1,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
-	"os/exec"
 
+	enginedocker "github.com/mostlydev/clawdapus/internal/engine/docker"
 	"github.com/spf13/cobra"
 )
 
@@ -29,11 +30,9 @@ var composePassthroughCmd = &cobra.Command{
 		}
 
 		composeArgs := append([]string{"compose", "-f", generatedPath}, args...)
-		dockerCmd := exec.Command("docker", composeArgs...)
-		dockerCmd.Stdin = os.Stdin
-		dockerCmd.Stdout = os.Stdout
-		dockerCmd.Stderr = os.Stderr
-		if err := dockerCmd.Run(); err != nil {
+		streams := cliOutput()
+		streams.Stdin = os.Stdin
+		if err := enginedocker.RunCLI(context.Background(), streams, composeArgs...); err != nil {
 			return fmt.Errorf("docker compose %s failed: %w", args[0], err)
 		}
 		return nil

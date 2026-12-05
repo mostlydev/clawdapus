@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mostlydev/clawdapus/internal/describe"
+	enginedocker "github.com/mostlydev/clawdapus/internal/engine/docker"
 	"github.com/mostlydev/clawdapus/internal/mcpdiscover"
 	"github.com/mostlydev/clawdapus/internal/pod"
 )
@@ -574,7 +574,7 @@ func runDiscoveryDockerCommandDefault(ctx context.Context, args ...string) (stri
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd := enginedocker.Command(ctx, args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("docker %s: %w\n%s", redactedDockerArgs(args), err, strings.TrimSpace(string(out)))
