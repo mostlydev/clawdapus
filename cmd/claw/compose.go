@@ -37,6 +37,9 @@ func resolveComposeGeneratedPathWithPolicy(policy composeStalenessPolicy, warnin
 			return "", fmt.Errorf("resolve pod file path %q: %w", composePodFile, err)
 		}
 		podDir := filepath.Dir(absPodFile)
+		if err := requireRunningRuntime(podDir); err != nil {
+			return "", err
+		}
 		generatedPath := filepath.Join(podDir, "compose.generated.yml")
 		genInfo, err := os.Stat(generatedPath)
 		if err != nil {
@@ -53,6 +56,9 @@ func resolveComposeGeneratedPathWithPolicy(policy composeStalenessPolicy, warnin
 		return "", fmt.Errorf("resolve current directory: %w", err)
 	}
 
+	if err := requireRunningRuntime(cwd); err != nil {
+		return "", err
+	}
 	generatedPath := filepath.Join(cwd, "compose.generated.yml")
 	genInfo, err := os.Stat(generatedPath)
 	if err != nil {

@@ -320,7 +320,7 @@ Surface:   volume://shared-research read-write
 
 ## claw doctor
 
-Check system prerequisites: Docker CLI, buildx, and compose plugin availability.
+Check that the selected container runtime is usable. For Docker, the default, that is the Docker CLI, buildx, and the compose plugin.
 
 ```bash
 claw doctor
@@ -328,9 +328,14 @@ claw doctor
 
 Run this after installing to verify your environment is ready.
 
+The runtime is chosen by `--runtime auto|docker|apple`, then `CLAW_RUNTIME`, then the host default, which is Docker on every host. `claw doctor --runtime apple` checks an Apple Silicon Mac for Apple's `container` runtime: the macOS version, the `container` CLI, and whether its service is running. It starts nothing and never tries another runtime. The `apple` runtime cannot run pods yet.
+
+`claw up` records the runtime a pod was brought up on in `.claw-pod-state.json` beside `claw-pod.yml`. Later commands on that pod follow the record and refuse a `--runtime` that names a different one; `claw down` removes it.
+
 **Example output:**
 
 ```
+runtime    docker (host default)
 docker     OK   Docker version 27.5.1, build 9f9e405
 buildx     OK   github.com/docker/buildx v0.21.1
 compose    OK   Docker Compose version v2.35.1

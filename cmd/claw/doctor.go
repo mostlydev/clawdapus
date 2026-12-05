@@ -4,14 +4,33 @@ import (
 	"fmt"
 
 	"github.com/mostlydev/clawdapus/internal/doctor"
+	"github.com/mostlydev/clawdapus/internal/engine"
 	"github.com/spf13/cobra"
 )
 
 var doctorCmd = &cobra.Command{
 	Use:   "doctor",
-	Short: "Check Docker CLI, buildx, and compose availability",
+	Short: "Check that the selected container runtime is usable",
+	Long: `Check that the selected container runtime is usable.
+
+The runtime is chosen by --runtime, then $CLAW_RUNTIME, then the host default.
+Docker checks the Docker CLI, buildx and compose. Apple checks the host, the
+container CLI and its service. Nothing is started and no other runtime is tried.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		results := doctor.RunAll()
+		sel, err := selectedRuntime()
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%-10s %s (%s)\n", "runtime", sel.Kind, sel.Source)
+
+		var results []doctor.CheckResult
+		if sel.Kind == engine.Apple {
+			for _, check := range applePreflight(cmd.Context()) {
+				results = append(results, doctor.CheckResult(check))
+			}
+		} else {
+			results = doctor.RunAll()
+		}
 		allOK := true
 
 		for _, result := range results {
