@@ -115,6 +115,7 @@ Useful current behavior:
 - `claw up` writes `compose.generated.yml` next to the pod file.
 - If the pod contains managed `x-claw` services, `claw up` currently requires detached mode: use `claw up -d`.
 - `docker compose` is the sole lifecycle writer. Docker SDK usage is read-only.
+- Runtime selection (#431, `internal/engine/`, `cmd/claw/engine.go`): `--runtime auto|docker|apple`, then `CLAW_RUNTIME`, then the host default, which is Docker everywhere until the Apple backend can run a whole pod. `claw up` journals the runtime in `.claw-pod-state.json` beside the pod file before its first runtime mutation and `claw down` removes it. Every lifecycle command resolves its pod through `resolveComposeGeneratedPath`, which follows the journal and refuses a conflicting override. No journal beside `compose.generated.yml` means Docker; a journal that exists but cannot be read fails closed and is recovered only with an explicit `--runtime` whose runtime shows it holds the pod. Runtime CLIs are called through `engine.Runner` so Linux CI replays recorded output from `internal/engine/testdata/`.
 
 ## Start Here
 

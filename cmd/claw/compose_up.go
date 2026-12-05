@@ -124,6 +124,10 @@ func runComposeUp(podFile string) (err error) {
 	if err != nil {
 		return err
 	}
+	podRuntime, err := requireUpRuntime(podDir)
+	if err != nil {
+		return err
+	}
 	dashboards, err := loadDashboardSettings()
 	if err != nil {
 		return err
@@ -984,6 +988,9 @@ func runComposeUp(podFile string) (err error) {
 		return fmt.Errorf("claw-managed services require detached mode for fail-closed post-apply verification; rerun with 'claw up -d %s'", podFile)
 	}
 
+	if err := recordPodRuntime(podRuntime, p.Name, podFile, podDir); err != nil {
+		return err
+	}
 	composeApplied, err = applyComposeDefinition(generatedPath, []byte(output), generatedMode, previousGenerated, !dashboards.Enabled, composeUpDetach)
 	if err != nil {
 		return err

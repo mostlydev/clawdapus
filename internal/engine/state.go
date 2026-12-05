@@ -1,0 +1,257 @@
+package engine
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+)
+
+// StateFileName is the journal written beside claw-pod.yml. It records which
+// runtime holds the pod's containers, so `claw ps`, `claw logs` and
+// `claw down` act on that runtime whatever the current default is. It holds
+// no secrets.
+const StateFileName = ".claw-pod-state.json"
+
+// ComposeArtifactName is the generated file whose presence without a journal
+// marks a pod brought up by a claw that predates the journal: always Docker.
+const ComposeArtifactName = "compose.generated.yml"
+
+const stateVersion = 1
+
+// State is the journal's content.
+type State struct {
+	Version int    `json:"version"`
+	Runtime Kind   `json:"runtime"`
+	PodName string `json:"pod_name"`
+	// PodPath is the resolved path of the pod file the pod was started from.
+	PodPath string `json:"pod_path"`
+	// PodID distinguishes two pods that share a name in different
+	// directories. Runtimes without a project namespace key resources on it.
+	PodID string `json:"pod_id"`
+}
+
+// CorruptStateError means the journal exists but cannot be trusted. The live
+// pod may be on either runtime, so nothing is inferred from other files.
+type CorruptStateError struct {
+	Path   string
+	Reason string
+}
+
+func (e *CorruptStateError) Error() string {
+	return fmt.Sprintf("%s is unreadable (%s)", e.Path, e.Reason)
+}
+
+var podIDUnsafe = regexp.MustCompile(`[^a-z0-9]+`)
+
+// NewState describes a pod started from podFile on kind.
+func NewState(kind Kind, podName, podFile string) (State, error) {
+	resolved, err := filepath.Abs(podFile)
+	if err != nil {
+		return State{}, fmt.Errorf("resolve pod file %q: %w", podFile, err)
+	}
+	if real, err := filepath.EvalSymlinks(resolved); err == nil {
+		resolved = real
+	}
+	return State{
+		Version: stateVersion,
+		Runtime: kind,
+		PodName: podName,
+		PodPath: resolved,
+		PodID:   PodID(podName, resolved),
+	}, nil
+}
+
+// PodID is the pod's name, made safe for a resource name, plus a short hash
+// of the pod file's resolved path.
+func PodID(podName, resolvedPodFile string) string {
+	name := strings.Trim(podIDUnsafe.ReplaceAllString(strings.ToLower(podName), "-"), "-")
+	if name == "" {
+		name = "pod"
+	}
+	sum := sha256.Sum256([]byte(resolvedPodFile))
+	return name + "-" + hex.EncodeToString(sum[:4])
+}
+
+// LoadState reads the journal in podDir. It returns nil when there is none
+// and a *CorruptStateError when one exists but cannot be used.
+func LoadState(podDir string) (*State, error) {
+	path := filepath.Join(podDir, StateFileName)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, &CorruptStateError{Path: path, Reason: err.Error()}
+	}
+	var state State
+	if err := json.Unmarshal(data, &state); err != nil {
+		return nil, &CorruptStateError{Path: path, Reason: "not valid JSON"}
+	}
+	if state.Version != stateVersion {
+		return nil, &CorruptStateError{Path: path, Reason: fmt.Sprintf("version %d, this claw reads version %d", state.Version, stateVersion)}
+	}
+	if state.Runtime != Docker && state.Runtime != Apple {
+		return nil, &CorruptStateError{Path: path, Reason: fmt.Sprintf("unknown runtime %q", state.Runtime)}
+	}
+	return &state, nil
+}
+
+// WriteState replaces the journal in podDir. Writers are serialized by a lock
+// on the directory, and the file is replaced by rename, so a reader sees the
+// old journal or the new one and never a partial write.
+func WriteState(podDir string, state State) error {
+	unlock, err := lockDir(podDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	data, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(podDir, StateFileName+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("write %s: %w", StateFileName, err)
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(append(data, '\n')); err != nil {
+		tmp.Close()
+		return fmt.Errorf("write %s: %w", StateFileName, err)
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return fmt.Errorf("write %s: %w", StateFileName, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("write %s: %w", StateFileName, err)
+	}
+	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", StateFileName, err)
+	}
+	if err := os.Rename(tmp.Name(), filepath.Join(podDir, StateFileName)); err != nil {
+		return fmt.Errorf("write %s: %w", StateFileName, err)
+	}
+	return syncDir(podDir)
+}
+
+// syncDir makes a rename or removal in dir survive a crash.
+func syncDir(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("sync pod directory: %w", err)
+	}
+	defer f.Close()
+	if err := f.Sync(); err != nil {
+		return fmt.Errorf("sync pod directory: %w", err)
+	}
+	return nil
+}
+
+// RemoveState deletes the journal once the pod is down. A missing journal is
+// not an error.
+func RemoveState(podDir string) error {
+	unlock, err := lockDir(podDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := os.Remove(filepath.Join(podDir, StateFileName)); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	return syncDir(podDir)
+}
+
+func lockDir(dir string) (func(), error) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, fmt.Errorf("lock pod directory: %w", err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("lock pod directory: %w", err)
+	}
+	return func() { f.Close() }, nil
+}
+
+// OwnershipProbe reports whether kind holds containers for the pod in podDir.
+// It is consulted only to recover from a corrupt journal.
+type OwnershipProbe func(kind Kind) (bool, error)
+
+// ResolveRunning returns the runtime that holds an existing pod, for commands
+// that act on one (`ps`, `logs`, `health`, `down`, `compose`).
+//
+//   - A journal decides. A --runtime or CLAW_RUNTIME naming another runtime is
+//     refused, so a command never acts on a runtime the pod is not on.
+//   - No journal beside a compose.generated.yml is a pod from a claw that
+//     predates the journal: Docker.
+//   - A corrupt journal fails closed. The operator names the runtime, and it
+//     is accepted only if that runtime shows it holds the pod.
+func ResolveRunning(podDir string, sel Selection, owns OwnershipProbe) (Kind, error) {
+	state, err := LoadState(podDir)
+	var corrupt *CorruptStateError
+	switch {
+	case errors.As(err, &corrupt):
+		return recoverCorrupt(corrupt, sel, owns)
+	case err != nil:
+		return "", err
+	case state != nil:
+		if sel.Explicit && sel.Kind != state.Runtime {
+			return "", fmt.Errorf("this pod was brought up on runtime %q, but %s asks for %q; drop the override, or run `claw down` and bring the pod up again on %q", state.Runtime, sel.Source, sel.Kind, sel.Kind)
+		}
+		return state.Runtime, nil
+	}
+
+	if _, err := os.Stat(filepath.Join(podDir, ComposeArtifactName)); err == nil {
+		if sel.Explicit && sel.Kind != Docker {
+			return "", fmt.Errorf("this pod was brought up on runtime %q (it has a %s and no %s), but %s asks for %q; drop the override, or run `claw down` and bring the pod up again on %q", Docker, ComposeArtifactName, StateFileName, sel.Source, sel.Kind, sel.Kind)
+		}
+		return Docker, nil
+	}
+	return sel.Kind, nil
+}
+
+// ResolveUp returns the runtime `claw up` applies the pod on. A pod already
+// journaled on one runtime stays there: an explicit request for another is
+// refused until the pod is taken down, and a request that names no runtime
+// follows the journal.
+func ResolveUp(podDir string, sel Selection, owns OwnershipProbe) (Kind, error) {
+	state, err := LoadState(podDir)
+	var corrupt *CorruptStateError
+	switch {
+	case errors.As(err, &corrupt):
+		return recoverCorrupt(corrupt, sel, owns)
+	case err != nil:
+		return "", err
+	case state == nil:
+		return sel.Kind, nil
+	}
+	if sel.Explicit && sel.Kind != state.Runtime {
+		return "", fmt.Errorf("this pod is up on runtime %q, but %s asks for %q; run `claw down` first, then `claw up` on %q", state.Runtime, sel.Source, sel.Kind, sel.Kind)
+	}
+	return state.Runtime, nil
+}
+
+func recoverCorrupt(corrupt *CorruptStateError, sel Selection, owns OwnershipProbe) (Kind, error) {
+	if !sel.Explicit {
+		return "", fmt.Errorf("%w, so claw cannot tell which runtime holds this pod. Name it with --runtime docker or --runtime apple; if no pod is running, delete the file", corrupt)
+	}
+	held, err := owns(sel.Kind)
+	if err != nil {
+		return "", fmt.Errorf("%w, and checking runtime %q for this pod failed: %v", corrupt, sel.Kind, err)
+	}
+	if !held {
+		return "", fmt.Errorf("%w, and runtime %q holds no containers for this pod. Try the other runtime; if no pod is running, delete the file", corrupt, sel.Kind)
+	}
+	return sel.Kind, nil
+}

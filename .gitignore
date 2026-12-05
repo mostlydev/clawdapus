@@ -46,6 +46,7 @@ cmd/clawdash/node_modules/
 .claw-session-history/
 .claw-auth/
 .claw-runs/
+.claw-pod-state.json
 .claw-revocations/
 testdata/*
 !testdata/openclaw-stub/
