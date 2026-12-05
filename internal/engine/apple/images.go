@@ -134,6 +134,9 @@ func (i *Images) Inspect(ctx context.Context, ref string) (*Image, error) {
 	if len(inspected) != 1 {
 		return nil, fmt.Errorf("inspect image %q: the runtime described %d images", ref, len(inspected))
 	}
+	if inspected[0].ID == "" {
+		return nil, fmt.Errorf("inspect image %q: the runtime gave the image no ID", ref)
+	}
 	return nativeImage(ref, inspected[0])
 }
 
@@ -383,8 +386,30 @@ func (i *Images) save(ctx context.Context, ref, digest string) (string, error) {
 		os.Remove(tarPath)
 		return "", fmt.Errorf("save image %q: %s", ref, failure(result))
 	}
+	// ref is mutable: it can be retagged between the inspect that gave
+	// digest and this save. The tar is kept only if it holds that manifest.
+	if err := holdsManifest(tarPath, digest); err != nil {
+		os.Remove(tarPath)
+		return "", fmt.Errorf("save image %q: %w", ref, err)
+	}
 	i.saved[digest] = tarPath
 	return tarPath, nil
+}
+
+func holdsManifest(tarPath, digest string) error {
+	saved, err := openLayout(tarPath)
+	if err != nil {
+		return err
+	}
+	defer saved.Close()
+	manifest, err := saved.manifestFor(NativePlatform)
+	if err != nil {
+		return err
+	}
+	if manifest.digest != digest {
+		return fmt.Errorf("the runtime saved %s manifest %s, but the image was inspected as %s; the reference changed while it was being read", NativePlatform, manifest.digest, digest)
+	}
+	return nil
 }
 
 // Close removes the saved images.

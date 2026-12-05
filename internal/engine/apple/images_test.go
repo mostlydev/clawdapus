@@ -1,6 +1,7 @@
 package apple
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -267,12 +268,13 @@ func TestBuildFailureKeepsTheBuilderOutput(t *testing.T) {
 // Reading two files from one image saves it once; Close removes the copy.
 func TestExtractFileSavesAnImageOncePerVariant(t *testing.T) {
 	b := newImageBuilder(t)
-	source := b.save(b.manifest(NativePlatform, false, b.layer(true, file("app/.claw-describe.json", `{"feeds":[]}`), file("app/skill.md", "skill"))))
+	manifest := b.manifest(NativePlatform, false, b.layer(true, file("app/.claw-describe.json", `{"feeds":[]}`), file("app/skill.md", "skill")))
+	source := b.save(manifest)
 	var savedTo string
 	images, cli := newImages(t, func(args []string) (engine.Result, error) {
 		switch args[1] {
 		case "inspect":
-			return engine.Result{Stdout: recorded(t, "image-inspect-built.json")}, nil
+			return engine.Result{Stdout: inspectedAs(t, manifest.Digest)}, nil
 		case "save":
 			for n, arg := range args {
 				if arg == "--output" {
@@ -312,6 +314,63 @@ func TestExtractFileSavesAnImageOncePerVariant(t *testing.T) {
 	}
 	if _, err := os.Stat(savedTo); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("saved image left behind: %v", err)
+	}
+}
+
+// builtManifestDigest is the arm64 manifest in image-inspect-built.json.
+const builtManifestDigest = "sha256:091b8abbba8179dbfe1197a14d999f42be7b9984bf46bfffd45f2857d4cca484"
+
+// inspectedAs is the recorded inspect output with its arm64 manifest digest
+// replaced, so it describes a synthetic saved image.
+func inspectedAs(t *testing.T, digest string) []byte {
+	t.Helper()
+	data := recorded(t, "image-inspect-built.json")
+	if !bytes.Contains(data, []byte(builtManifestDigest)) {
+		t.Fatal("the recorded inspect output no longer holds the expected manifest digest")
+	}
+	return bytes.ReplaceAll(data, []byte(builtManifestDigest), []byte(digest))
+}
+
+// A reference can be retagged between the inspect and the save. The saved
+// tar must then be refused, not cached under the digest that was inspected.
+func TestExtractFileRefusesASaveOfADifferentManifest(t *testing.T) {
+	b := newImageBuilder(t)
+	source := b.save(b.manifest(NativePlatform, false, b.layer(true, file("app/.claw-describe.json", `{"other":true}`))))
+	var savedTo []string
+	images, _ := newImages(t, func(args []string) (engine.Result, error) {
+		switch args[1] {
+		case "inspect":
+			return engine.Result{Stdout: recorded(t, "image-inspect-built.json")}, nil
+		case "save":
+			for n, arg := range args {
+				if arg == "--output" {
+					savedTo = append(savedTo, args[n+1])
+				}
+			}
+			data, err := os.ReadFile(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return engine.Result{}, os.WriteFile(savedTo[len(savedTo)-1], data, 0o600)
+		}
+		t.Fatalf("unexpected call: %v", args)
+		return engine.Result{}, nil
+	})
+
+	for attempt := 1; attempt <= 2; attempt++ {
+		got, err := images.ExtractFile(context.Background(), "claw-s3-probe:built", "/app/.claw-describe.json", DefaultMaxExtractBytes)
+		if err == nil || !strings.Contains(err.Error(), "the reference changed while it was being read") || !strings.Contains(err.Error(), builtManifestDigest) {
+			t.Fatalf("attempt %d: got %q, %v", attempt, got, err)
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("a moved reference must not read as a missing file: %v", err)
+		}
+	}
+	if len(savedTo) != 2 {
+		t.Fatalf("the refused tar was cached: %d saves", len(savedTo))
+	}
+	if _, err := os.Stat(savedTo[0]); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the refused tar was left behind: %v", err)
 	}
 }
 
