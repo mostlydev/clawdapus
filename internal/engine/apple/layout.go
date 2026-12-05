@@ -53,6 +53,8 @@ type imageIndex struct {
 type imageManifest struct {
 	Config descriptor   `json:"config"`
 	Layers []descriptor `json:"layers"`
+	// digest is the verified digest the manifest was read under.
+	digest string
 }
 
 // layout is a saved image: a tar of an OCI image layout, read in place.
@@ -232,6 +234,7 @@ func (l *layout) resolve(descriptors []descriptor, platform Platform, depth int)
 		if err := json.Unmarshal(data, &manifest); err != nil {
 			return nil, nil, fmt.Errorf("read image manifest %s: %w", d.Digest, err)
 		}
+		manifest.digest = d.Digest
 		actual := d.Platform
 		if actual == nil {
 			// A bare manifest says its platform only in its config.
