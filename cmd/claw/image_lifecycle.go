@@ -171,7 +171,7 @@ func loadPodDefinition(podFile string) (*pod.Pod, string, error) {
 	return p, podDir, nil
 }
 
-func planPodServiceImages(p *pod.Pod) ([]plannedServiceImage, error) {
+func planPodServiceImages(p *pod.Pod, compiler ...podCompilerImages) ([]plannedServiceImage, error) {
 	if p == nil {
 		return nil, nil
 	}
@@ -206,7 +206,7 @@ func planPodServiceImages(p *pod.Pod) ([]plannedServiceImage, error) {
 			ServiceName: name,
 			ImageRef:    imageRef,
 			BuildConfig: cfg,
-			Present:     imageExistsLocally(imageRef),
+			Present:     compilerImages(compiler).exists(imageRef),
 		})
 	}
 	return plans, nil

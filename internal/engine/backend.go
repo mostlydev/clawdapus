@@ -126,10 +126,13 @@ type ContainerState struct {
 	Running      bool
 	Status       string
 	HealthStatus string
+	HealthDetail string
 }
 
 type RunOptions struct {
-	Image  string
-	Args   []string
-	Remove bool
+	Name    string
+	Streams Streams
+	Image   string
+	Args    []string
+	Remove  bool
 }

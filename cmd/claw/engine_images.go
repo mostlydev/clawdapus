@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -26,24 +25,11 @@ type appleImages interface {
 	Close() error
 }
 
-// appleBuildRuntime adds the one-off run `claw pull` uses to ask a freshly
-// built runner base for its version.
+// appleBuildRuntime adds the shared Apple one-off container runner
+// used to read the version of a freshly built runner base.
 type appleBuildRuntime struct {
 	engine.ImageBackend
-	run engine.Runner
-}
-
-func (r appleBuildRuntime) RunContainer(ctx context.Context, opts engine.RunOptions) (engine.Result, error) {
-	args := []string{"run"}
-	if opts.Remove {
-		args = append(args, "--rm")
-	}
-	args = append(args, opts.Image)
-	result, err := r.run.Run(ctx, engine.AppleCLI, append(args, opts.Args...)...)
-	if err == nil && result.ExitCode != 0 {
-		err = fmt.Errorf("container run exited with status %d: %s", result.ExitCode, strings.TrimSpace(string(result.Stderr)))
-	}
-	return result, err
+	engineapple.PodRuntime
 }
 
 // useImageRuntime resolves the runtime whose image store a pull, build or
@@ -79,7 +65,7 @@ func useImageRuntime(podDir string) (engine.Kind, func(), error) {
 // commands reach for its Apple counterpart, and returns the way back.
 func useAppleImages(images engine.ImageBackend) func() {
 	ctx := context.Background()
-	builder := build.NewBuilder(appleBuildRuntime{ImageBackend: images, run: engine.ExecRunner{}})
+	builder := build.NewBuilder(appleBuildRuntime{ImageBackend: images})
 
 	prevInspect, prevExists, prevGenerate, prevBuildGenerated := inspectClawImage, imageExistsLocally, generateClawDockerfile, buildGeneratedImage
 	prevProvenance, prevBuildTagged, prevRefresh, prevPull := resolveLocalRunnerProvenance, dockerBuildTaggedImage, refreshRunnerBase, pullImage

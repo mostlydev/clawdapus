@@ -116,15 +116,27 @@ var composeUpCmd = &cobra.Command{
 		if podFile == "" {
 			podFile = "claw-pod.yml"
 		}
-		return runComposeUp(podFile)
+		return runComposeUpContext(cmd.Context(), podFile)
 	},
 }
 
-func runComposeUp(podFile string) (err error) {
+func runComposeUp(podFile string) error {
+	return runComposeUpContext(context.Background(), podFile)
+}
+
+func runComposeUpContext(ctx context.Context, podFile string) (err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	p, podDir, err := loadPodDefinition(podFile)
 	if err != nil {
 		return err
 	}
+	lock, err := engine.WaitPodLock(ctx, podDir)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	podRuntime, err := requireUpRuntime(podDir)
 	if err != nil {
 		return err
@@ -132,6 +144,31 @@ func runComposeUp(podFile string) (err error) {
 	dashboards, err := loadDashboardSettings()
 	if err != nil {
 		return err
+	}
+
+	var compiler []podCompilerImages
+	var appleImages *appleCompilerStore
+	pullCommand, buildCommand := "claw pull", "claw build"
+	if podRuntime == engine.Apple {
+		if err := validateAppleUp(p); err != nil {
+			return err
+		}
+		prior, err := engine.LoadState(podDir)
+		if err != nil {
+			return err
+		}
+		if prior != nil && prior.Pending != nil {
+			return fmt.Errorf("Apple pod has an interrupted or degraded generation; run 'claw down' before applying again")
+		}
+		backend := newAppleImages()
+		defer backend.Close()
+		appleImages = &appleCompilerStore{backend: backend, inventory: map[string]engine.ImageInfo{}}
+		compiler = []podCompilerImages{appleImages.functions(ctx)}
+		pullCommand, buildCommand = "claw pull --runtime apple", "claw build --runtime apple"
+		if dashboards.Enabled {
+			fmt.Println("[claw] clawdash is not available on Apple pods; skipping it")
+		}
+		dashboards.Enabled = false
 	}
 	p.DisableClawdash = !dashboards.Enabled
 	runGuard, err := acquirePodRunGuard(podDir, p, true)
@@ -143,16 +180,16 @@ func runComposeUp(podFile string) (err error) {
 		return err
 	}
 
-	servicePlans, err := planPodServiceImages(p)
+	servicePlans, err := planPodServiceImages(p, compiler...)
 	if err != nil {
 		return err
 	}
 	if !composeUpFix {
 		if plan := firstMissingPullPlan(servicePlans); plan != nil {
-			return remediationErrorf("claw pull", "service %q image %q missing locally", plan.ServiceName, plan.ImageRef)
+			return remediationErrorf(pullCommand, "service %q image %q missing locally", plan.ServiceName, plan.ImageRef)
 		}
 		if plan := firstMissingBuildPlan(servicePlans); plan != nil {
-			return remediationErrorf("claw build", "service %q image not built", plan.ServiceName)
+			return remediationErrorf(buildCommand, "service %q image not built", plan.ServiceName)
 		}
 	} else {
 		if firstMissingPullPlan(servicePlans) != nil {
@@ -166,7 +203,9 @@ func runComposeUp(podFile string) (err error) {
 			}
 		}
 	}
-	warnRunnerBaseDrift(podFile, servicePlans)
+	if podRuntime != engine.Apple {
+		warnRunnerBaseDrift(podFile, servicePlans)
+	}
 	if err := resolveRuntimePlaceholders(podDir, p); err != nil {
 		return fmt.Errorf("resolve x-claw runtime placeholders: %w", err)
 	}
@@ -188,7 +227,7 @@ func runComposeUp(podFile string) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := preMigratePortableMemory(runtimeDir, memoryRoot, p); err != nil {
+	if err := preMigratePortableMemory(runtimeDir, memoryRoot, p, podRuntime); err != nil {
 		return fmt.Errorf("migrate portable memory: %w", err)
 	}
 	runtimeStage, err := prepareRuntimeDir(runtimeDir)
@@ -273,14 +312,17 @@ func runComposeUp(podFile string) (err error) {
 			continue
 		}
 
-		imageRef, err := resolveManagedServiceImage(podDir, p, name, svc)
+		imageRef, err := resolveManagedServiceImage(podDir, p, name, svc, compiler...)
 		if err != nil {
 			return err
 		}
 
-		info, err := inspectClawImage(imageRef)
+		info, err := compilerImages(compiler).inspect(imageRef)
 		if err != nil {
 			return fmt.Errorf("inspect image %q for service %q: %w", imageRef, name, err)
+		}
+		if podRuntime == engine.Apple && len(info.Invocations) != 0 {
+			return fmt.Errorf("service %q: Apple pods do not support image-declared INVOKE; use --runtime docker", name)
 		}
 		serviceImageRefs[name] = imageRef
 		serviceInfos[name] = info
@@ -350,7 +392,7 @@ func runComposeUp(podFile string) (err error) {
 			return fmt.Errorf("service %q: %w", name, err)
 		}
 		if info.SkillEmit != "" {
-			emitSkill, err := resolveSkillEmit(name, svcRuntimeDir, svc.Image, info.SkillEmit)
+			emitSkill, err := resolveSkillEmit(name, svcRuntimeDir, svc.Image, info.SkillEmit, compiler...)
 			if err != nil {
 				return fmt.Errorf("service %q: resolve emitted skill: %w", name, err)
 			}
@@ -358,7 +400,7 @@ func runComposeUp(podFile string) (err error) {
 				imageSkills = append(imageSkills, *emitSkill)
 			}
 		}
-		surfaces, generatedSkills, err := resolveServiceSurfaceSkills(podDir, svcRuntimeDir, p, surfaces, serviceImageRefs, serviceInfos, serviceDescriptors)
+		surfaces, generatedSkills, err := resolveServiceSurfaceSkills(podDir, svcRuntimeDir, p, surfaces, serviceImageRefs, serviceInfos, serviceDescriptors, compiler...)
 		if err != nil {
 			return fmt.Errorf("service %q: resolve service surface skills: %w", name, err)
 		}
@@ -523,7 +565,7 @@ func runComposeUp(podFile string) (err error) {
 		return err
 	}
 
-	capabilities, err := resolvePodCapabilities(podFile, podDir, p, serviceImageRefs, serviceInfos, serviceDescriptors)
+	capabilities, err := resolvePodCapabilities(podFile, podDir, p, serviceImageRefs, serviceInfos, serviceDescriptors, compiler...)
 	if err != nil {
 		return err
 	}
@@ -612,7 +654,14 @@ func runComposeUp(podFile string) (err error) {
 
 			imageEnv, ok := imageEnvCache[svc.Image]
 			if !ok {
-				imageEnv, err = inspectImageEnv(svc.Image)
+
+				if appleImages != nil {
+					info, inspectErr := appleImages.image(ctx, svc.Image)
+					err = inspectErr
+					imageEnv = imageEnvMap(info.Environment)
+				} else {
+					imageEnv, err = inspectImageEnv(svc.Image)
+				}
 				if err != nil {
 					return fmt.Errorf("service %q: inspect image env for credential starvation: %w", name, err)
 				}
@@ -951,6 +1000,34 @@ func runComposeUp(podFile string) (err error) {
 		fmt.Printf("[claw] %s: materialized (%s driver)\n", name, rc.ClawType)
 	}
 
+	if podRuntime == engine.Apple {
+		state, err := engine.NewState(podRuntime, p.Name, podFile)
+		if err != nil {
+			return err
+		}
+		compiled, err := pod.Compile(p, results, proxies...)
+		if err != nil {
+			return err
+		}
+		// An explicit bind, even if set to the default value, must work
+		// as requested. The VM URL is only offered for the built-in default.
+		_, explicitPort := os.LookupEnv("CLLAMA_UI_PORT")
+		_, explicitBind := os.LookupEnv("CLAW_DASHBOARD_BIND")
+		allowVM := !explicitPort && !explicitBind
+		composeApplied, err = applyAppleCompiledPod(ctx, state, lock, compiled, results, resolvedClaws, drivers, proxies, resolvedTools, resolvedMemory, runtimeEnv, appleImages, allowVM)
+		if err != nil {
+			return err
+		}
+		if err := runtimeStage.Commit(podRuntime); err != nil {
+			fmt.Printf("[claw] warning: could not remove previous runtime dir %s: %v\n", runtimeStage.PreviousPath, err)
+		}
+
+		fmt.Println("[claw] Apple pod is up.")
+		if needed, _ := appleMonitorHealth(podDir); needed {
+			fmt.Println("[claw] Apple health and restart policy are monitored while this Mac session is running. After reboot or logout, restart the Apple container service and re-run 'claw up -d'.")
+		}
+		return nil
+	}
 	output, err := pod.EmitCompose(p, results, proxies...)
 	if err != nil {
 		return err
@@ -989,7 +1066,11 @@ func runComposeUp(podFile string) (err error) {
 		return fmt.Errorf("claw-managed services require detached mode for fail-closed post-apply verification; rerun with 'claw up -d %s'", podFile)
 	}
 
-	if err := recordPodRuntime(podRuntime, p.Name, podFile, podDir); err != nil {
+	state, err := engine.NewState(podRuntime, p.Name, podFile)
+	if err != nil {
+		return err
+	}
+	if err := lock.Write(state); err != nil {
 		return err
 	}
 	composeApplied, err = applyComposeDefinition(generatedPath, []byte(output), generatedMode, previousGenerated, !dashboards.Enabled, composeUpDetach)
@@ -1166,12 +1247,12 @@ func (s *runtimeDirStage) Rollback() error {
 	return os.Rename(s.PreviousPath, s.ActivePath)
 }
 
-func (s *runtimeDirStage) Commit() error {
+func (s *runtimeDirStage) Commit(kind ...engine.Kind) error {
 	if s == nil || s.PreviousPath == "" {
 		return nil
 	}
 	if err := removePreviousRuntimeDir(s.PreviousPath); err != nil {
-		if os.IsPermission(err) {
+		if os.IsPermission(err) && !(len(kind) > 0 && kind[0] == engine.Apple) {
 			if helperErr := removeRuntimeDirWithDocker(s.PreviousPath); helperErr != nil {
 				return fmt.Errorf("%w (docker helper cleanup failed: %v)", err, helperErr)
 			}
@@ -1182,7 +1263,7 @@ func (s *runtimeDirStage) Commit() error {
 	return nil
 }
 
-func preMigratePortableMemory(runtimeDir, memoryRoot string, p *pod.Pod) error {
+func preMigratePortableMemory(runtimeDir, memoryRoot string, p *pod.Pod, kind ...engine.Kind) error {
 	if p == nil {
 		return nil
 	}
@@ -1196,6 +1277,9 @@ func preMigratePortableMemory(runtimeDir, memoryRoot string, p *pod.Pod) error {
 		}
 		if needsRepair {
 			fmt.Printf("[claw] repairing portable memory for service %q (%s)\n", name, reason)
+			if len(kind) > 0 && kind[0] == engine.Apple {
+				return fmt.Errorf("service %q: portable memory ownership needs repair (%s); repair it on the host before retrying Apple up", name, reason)
+			}
 			if err := repairPortableMemoryWithDocker(memoryDir); err != nil {
 				return fmt.Errorf("service %q: repair portable memory: %w", name, err)
 			}
@@ -1423,10 +1507,10 @@ type resolvedPodCapabilities struct {
 	Memory map[string]*resolvedMemorySubscription
 }
 
-func resolvePodCapabilities(podFile, podDir string, p *pod.Pod, imageRefs map[string]string, infos map[string]*inspect.ClawInfo, descriptors map[string]*describe.ServiceDescriptor) (*resolvedPodCapabilities, error) {
+func resolvePodCapabilities(podFile, podDir string, p *pod.Pod, imageRefs map[string]string, infos map[string]*inspect.ClawInfo, descriptors map[string]*describe.ServiceDescriptor, compiler ...podCompilerImages) (*resolvedPodCapabilities, error) {
 	refreshed := make(map[string]struct{})
 	for {
-		capabilities, err := resolvePodCapabilitiesOnce(podDir, p, imageRefs, infos, descriptors)
+		capabilities, err := resolvePodCapabilitiesOnce(podDir, p, imageRefs, infos, descriptors, compiler...)
 		if err == nil {
 			return capabilities, nil
 		}
@@ -1434,6 +1518,9 @@ func resolvePodCapabilities(podFile, podDir string, p *pod.Pod, imageRefs map[st
 		serviceName, canRefresh := runtimeDescriptorRefreshCandidate(err, p, descriptors, refreshed)
 		if !canRefresh {
 			return nil, err
+		}
+		if len(compiler) > 0 {
+			return nil, fmt.Errorf("%w (Apple pods require a build-time or explicit describe-file descriptor)", err)
 		}
 		if !composeUpFix {
 			return nil, remediationErrorf(upFixCommand(podFile), "%s", err)
@@ -1448,8 +1535,8 @@ func resolvePodCapabilities(podFile, podDir string, p *pod.Pod, imageRefs map[st
 	}
 }
 
-func resolvePodCapabilitiesOnce(podDir string, p *pod.Pod, imageRefs map[string]string, infos map[string]*inspect.ClawInfo, descriptors map[string]*describe.ServiceDescriptor) (*resolvedPodCapabilities, error) {
-	if err := collectServiceDescriptors(podDir, p, imageRefs, infos, descriptors); err != nil {
+func resolvePodCapabilitiesOnce(podDir string, p *pod.Pod, imageRefs map[string]string, infos map[string]*inspect.ClawInfo, descriptors map[string]*describe.ServiceDescriptor, compiler ...podCompilerImages) (*resolvedPodCapabilities, error) {
+	if err := collectServiceDescriptors(podDir, p, imageRefs, infos, descriptors, compiler...); err != nil {
 		return nil, err
 	}
 	feedRegistry, err := describe.BuildFeedRegistry(descriptors)
@@ -4232,6 +4319,10 @@ func inspectImageEnv(imageRef string) (map[string]string, error) {
 		return nil, fmt.Errorf("decode image env for %q: %w", imageRef, err)
 	}
 
+	return imageEnvMap(envList), nil
+}
+
+func imageEnvMap(envList []string) map[string]string {
 	env := make(map[string]string, len(envList))
 	for _, item := range envList {
 		if key, value, ok := strings.Cut(item, "="); ok {
@@ -4240,10 +4331,10 @@ func inspectImageEnv(imageRef string) (map[string]string, error) {
 		}
 		env[item] = ""
 	}
-	return env, nil
+	return env
 }
 
-func resolveSkillEmit(serviceName, runtimeDir, imageRef, emitPath string) (*driver.ResolvedSkill, error) {
+func resolveSkillEmit(serviceName, runtimeDir, imageRef, emitPath string, compiler ...podCompilerImages) (*driver.ResolvedSkill, error) {
 	if emitPath == "" {
 		return nil, nil
 	}
@@ -4258,7 +4349,7 @@ func resolveSkillEmit(serviceName, runtimeDir, imageRef, emitPath string) (*driv
 		return nil, fmt.Errorf("service %q: create emitted-skill dir: %w", serviceName, err)
 	}
 
-	content, err := extractServiceSkillFromImage(imageRef, emitPath)
+	content, err := compilerImages(compiler).skill(imageRef, emitPath)
 	if err != nil {
 		// Extraction failure is non-fatal: warn and fall back to the generated stub skill.
 		// The pod can still start; the agent gets a generic skill rather than a custom one.
@@ -4276,13 +4367,13 @@ func resolveSkillEmit(serviceName, runtimeDir, imageRef, emitPath string) (*driv
 	}, nil
 }
 
-func materializeImageSkill(serviceName, runtimeDir, imageRef, skillPath string) (*driver.ResolvedSkill, error) {
+func materializeImageSkill(serviceName, runtimeDir, imageRef, skillPath string, compiler ...podCompilerImages) (*driver.ResolvedSkill, error) {
 	name := filepath.Base(skillPath)
 	if name == "." || name == "/" || strings.TrimSpace(name) == "" {
 		return nil, fmt.Errorf("service %q: emitted skill path %q has invalid filename", serviceName, skillPath)
 	}
 
-	content, err := extractServiceSkillFromImage(imageRef, skillPath)
+	content, err := compilerImages(compiler).skill(imageRef, skillPath)
 	if err != nil {
 		return nil, fmt.Errorf("extract skill %q from %q: %w", skillPath, imageRef, err)
 	}
@@ -4298,7 +4389,7 @@ func materializeImageSkill(serviceName, runtimeDir, imageRef, skillPath string) 
 	return &driver.ResolvedSkill{Name: name, HostPath: hostPath}, nil
 }
 
-func resolveServiceSurfaceSkills(podDir, runtimeDir string, p *pod.Pod, surfaces []driver.ResolvedSurface, imageRefs map[string]string, infos map[string]*inspect.ClawInfo, descriptors map[string]*describe.ServiceDescriptor) ([]driver.ResolvedSurface, []driver.ResolvedSkill, error) {
+func resolveServiceSurfaceSkills(podDir, runtimeDir string, p *pod.Pod, surfaces []driver.ResolvedSurface, imageRefs map[string]string, infos map[string]*inspect.ClawInfo, descriptors map[string]*describe.ServiceDescriptor, compiler ...podCompilerImages) ([]driver.ResolvedSurface, []driver.ResolvedSkill, error) {
 	resolvedSurfaces := append([]driver.ResolvedSurface(nil), surfaces...)
 	generated := make([]driver.ResolvedSkill, 0)
 	seen := make(map[string]struct{}, len(surfaces))
@@ -4332,14 +4423,14 @@ func resolveServiceSurfaceSkills(podDir, runtimeDir string, p *pod.Pod, surfaces
 		}
 
 		if targetSvc, ok := p.Services[surface.Target]; ok {
-			imageRef, info, descriptor, err := resolveServiceMetadata(podDir, p, surface.Target, targetSvc, imageRefs, infos, descriptors)
+			imageRef, info, descriptor, err := resolveServiceMetadata(podDir, p, surface.Target, targetSvc, imageRefs, infos, descriptors, compiler...)
 			if err != nil {
 				return nil, nil, fmt.Errorf("inspect target service %q: %w", surface.Target, err)
 			}
 			resolvedSurfaces[i].ServiceInfo = buildServiceSurfaceInfo(descriptor)
 
 			if descriptor != nil && strings.TrimSpace(descriptor.Skill) != "" {
-				descriptorSkill, err := resolveDescriptorSkill(surface.Target, podDir, runtimeDir, imageRef, targetSvc, descriptor)
+				descriptorSkill, err := resolveDescriptorSkill(surface.Target, podDir, runtimeDir, imageRef, targetSvc, descriptor, compiler...)
 				if err != nil {
 					return nil, nil, fmt.Errorf("resolve descriptor skill for target service %q: %w", surface.Target, err)
 				}
@@ -4353,7 +4444,7 @@ func resolveServiceSurfaceSkills(podDir, runtimeDir string, p *pod.Pod, surfaces
 				}
 			}
 			if info != nil && strings.TrimSpace(info.SkillEmit) != "" && imageRef != "" {
-				emitSkill, err := resolveSkillEmit(surface.Target, runtimeDir, imageRef, info.SkillEmit)
+				emitSkill, err := resolveSkillEmit(surface.Target, runtimeDir, imageRef, info.SkillEmit, compiler...)
 				if err != nil {
 					return nil, nil, fmt.Errorf("extract emitted skill for target service %q: %w", surface.Target, err)
 				}
@@ -4375,7 +4466,7 @@ func surfaceFallbackSkillName(target string) string {
 	return fmt.Sprintf("surface-%s.md", strings.TrimSpace(strings.ReplaceAll(target, "/", "-")))
 }
 
-func resolveServiceMetadata(podDir string, p *pod.Pod, serviceName string, svc *pod.Service, imageRefs map[string]string, infos map[string]*inspect.ClawInfo, descriptors map[string]*describe.ServiceDescriptor) (string, *inspect.ClawInfo, *describe.ServiceDescriptor, error) {
+func resolveServiceMetadata(podDir string, p *pod.Pod, serviceName string, svc *pod.Service, imageRefs map[string]string, infos map[string]*inspect.ClawInfo, descriptors map[string]*describe.ServiceDescriptor, compiler ...podCompilerImages) (string, *inspect.ClawInfo, *describe.ServiceDescriptor, error) {
 	if descriptor, ok := descriptors[serviceName]; ok {
 		return imageRefs[serviceName], infos[serviceName], descriptor, nil
 	}
@@ -4422,7 +4513,7 @@ func resolveServiceMetadata(podDir string, p *pod.Pod, serviceName string, svc *
 		}
 	}
 
-	imageRef, info, err := inspectServiceMetadata(podDir, p, serviceName, svc, imageRefs, infos)
+	imageRef, info, err := inspectServiceMetadata(podDir, p, serviceName, svc, imageRefs, infos, compiler...)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -4430,8 +4521,8 @@ func resolveServiceMetadata(podDir string, p *pod.Pod, serviceName string, svc *
 	var descriptor *describe.ServiceDescriptor
 	if imageRef != "" {
 		descriptorPath, implicitDescriptorPath := resolvedImageDescriptorPath(info)
-		if imageExistsLocally(imageRef) {
-			descriptor, err = loadDescriptorFromImage(imageRef, descriptorPath)
+		if compilerImages(compiler).exists(imageRef) {
+			descriptor, err = compilerImages(compiler).descriptor(imageRef, descriptorPath)
 			if err != nil {
 				if !(implicitDescriptorPath && errors.Is(err, os.ErrNotExist)) {
 					return "", nil, nil, fmt.Errorf("load descriptor from image: %w", err)
@@ -4637,7 +4728,7 @@ func resolvedImageDescriptorPath(info *inspect.ClawInfo) (string, bool) {
 	return "/" + describe.DefaultDescriptorFile, true
 }
 
-func inspectServiceMetadata(podDir string, p *pod.Pod, serviceName string, svc *pod.Service, imageRefs map[string]string, infos map[string]*inspect.ClawInfo) (string, *inspect.ClawInfo, error) {
+func inspectServiceMetadata(podDir string, p *pod.Pod, serviceName string, svc *pod.Service, imageRefs map[string]string, infos map[string]*inspect.ClawInfo, compiler ...podCompilerImages) (string, *inspect.ClawInfo, error) {
 	if imageRef, ok := imageRefs[serviceName]; ok {
 		return imageRef, infos[serviceName], nil
 	}
@@ -4649,16 +4740,16 @@ func inspectServiceMetadata(podDir string, p *pod.Pod, serviceName string, svc *
 	imageRef := strings.TrimSpace(svc.Image)
 	if svc.Claw != nil {
 		var err error
-		imageRef, err = resolveManagedServiceImage(podDir, p, serviceName, svc)
+		imageRef, err = resolveManagedServiceImage(podDir, p, serviceName, svc, compiler...)
 		if err != nil {
 			return "", nil, err
 		}
 	}
 
 	var info *inspect.ClawInfo
-	if imageRef != "" && imageExistsLocally(imageRef) {
+	if imageRef != "" && compilerImages(compiler).exists(imageRef) {
 		var err error
-		info, err = inspectClawImage(imageRef)
+		info, err = compilerImages(compiler).inspect(imageRef)
 		if err != nil {
 			return "", nil, err
 		}
@@ -4706,7 +4797,7 @@ func resolveComposeBuildDockerfile(buildRaw interface{}) string {
 	return ""
 }
 
-func collectServiceDescriptors(podDir string, p *pod.Pod, imageRefs map[string]string, infos map[string]*inspect.ClawInfo, descriptors map[string]*describe.ServiceDescriptor) error {
+func collectServiceDescriptors(podDir string, p *pod.Pod, imageRefs map[string]string, infos map[string]*inspect.ClawInfo, descriptors map[string]*describe.ServiceDescriptor, compiler ...podCompilerImages) error {
 	if p == nil {
 		return nil
 	}
@@ -4725,7 +4816,7 @@ func collectServiceDescriptors(podDir string, p *pod.Pod, imageRefs map[string]s
 
 	for _, name := range serviceNames {
 		svc := p.Services[name]
-		if _, _, _, err := resolveServiceMetadata(podDir, p, name, svc, imageRefs, infos, descriptors); err != nil {
+		if _, _, _, err := resolveServiceMetadata(podDir, p, name, svc, imageRefs, infos, descriptors, compiler...); err != nil {
 			return fmt.Errorf("service %q: resolve descriptor: %w", name, err)
 		}
 	}
@@ -4785,12 +4876,12 @@ func cloneHermesConfig(cfg *driver.HermesConfig) *driver.HermesConfig {
 	}
 }
 
-func resolveDescriptorSkill(serviceName, podDir, runtimeDir, imageRef string, svc *pod.Service, descriptor *describe.ServiceDescriptor) (*driver.ResolvedSkill, error) {
+func resolveDescriptorSkill(serviceName, podDir, runtimeDir, imageRef string, svc *pod.Service, descriptor *describe.ServiceDescriptor, compiler ...podCompilerImages) (*driver.ResolvedSkill, error) {
 	if descriptor == nil || strings.TrimSpace(descriptor.Skill) == "" {
 		return nil, nil
 	}
-	if imageRef != "" && imageExistsLocally(imageRef) {
-		return materializeImageSkill(serviceName, runtimeDir, imageRef, descriptor.Skill)
+	if imageRef != "" && compilerImages(compiler).exists(imageRef) {
+		return materializeImageSkill(serviceName, runtimeDir, imageRef, descriptor.Skill, compiler...)
 	}
 	if svc == nil {
 		return nil, fmt.Errorf("descriptor skill %q requires either a local image or build context", descriptor.Skill)
@@ -5185,7 +5276,7 @@ type buildArgValue struct {
 	Passthrough bool
 }
 
-func resolveManagedServiceImage(_ string, p *pod.Pod, serviceName string, svc *pod.Service) (string, error) {
+func resolveManagedServiceImage(_ string, p *pod.Pod, serviceName string, svc *pod.Service, compiler ...podCompilerImages) (string, error) {
 	imageRef := strings.TrimSpace(svc.Image)
 	cfg, err := parseServiceBuildConfig(svc.Compose["build"])
 	if err != nil {
@@ -5196,7 +5287,7 @@ func resolveManagedServiceImage(_ string, p *pod.Pod, serviceName string, svc *p
 		if imageRef == "" {
 			return "", fmt.Errorf("service %q: claw-managed services require image: or build:", serviceName)
 		}
-		if imageExistsLocally(imageRef) {
+		if compilerImages(compiler).exists(imageRef) {
 			return imageRef, nil
 		}
 		return "", remediationErrorf("claw pull", "service %q image %q missing locally", serviceName, imageRef)
@@ -5207,7 +5298,7 @@ func resolveManagedServiceImage(_ string, p *pod.Pod, serviceName string, svc *p
 	}
 	assignServiceImageRef(svc, imageRef)
 
-	if !imageExistsLocally(imageRef) {
+	if !compilerImages(compiler).exists(imageRef) {
 		return "", remediationErrorf("claw build", "service %q image not built", serviceName)
 	}
 	return imageRef, nil

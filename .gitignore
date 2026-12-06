@@ -47,6 +47,8 @@ cmd/clawdash/node_modules/
 .claw-auth/
 .claw-runs/
 .claw-pod-state.json
+.claw-apple/
+pod.generated.json
 .claw-revocations/
 testdata/*
 !testdata/openclaw-stub/

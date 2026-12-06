@@ -12,6 +12,7 @@ import (
 	_ "github.com/mostlydev/clawdapus/internal/driver/openclaw"
 	_ "github.com/mostlydev/clawdapus/internal/driver/picoclaw"
 	"github.com/mostlydev/clawdapus/internal/engine"
+	"github.com/mostlydev/clawdapus/internal/engine/apple"
 	"github.com/spf13/cobra"
 )
 
@@ -19,14 +20,30 @@ var composeHealthCmd = &cobra.Command{
 	Use:   "health",
 	Short: "Show health status of Claw pod containers",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		generatedPath, err := resolveComposeGeneratedPath()
+
+		ref, isApple, err := appleLifecycleRef(cmd.Context(), skipStalenessCheck)
 		if err != nil {
 			return err
 		}
-
+		var podRuntime engine.PodBackend = dockerRuntime
+		var containerRuntime engine.ContainerBackend = dockerRuntime
 		ctx := context.Background()
-		ids, err := dockerRuntime.ListPodContainers(ctx, engine.PodRef{ArtifactPath: generatedPath}, engine.ContainerListOptions{})
+		if isApple {
+			runtime := apple.PodRuntime{}
+			podRuntime, containerRuntime = runtime, runtime
+			ctx = cmd.Context()
+		} else {
+			path, err := resolveComposeGeneratedPath()
+			if err != nil {
+				return err
+			}
+			ref.ArtifactPath = path
+		}
+		ids, err := podRuntime.ListPodContainers(ctx, ref, engine.ContainerListOptions{All: isApple})
 		if err != nil {
+			if isApple {
+				return err
+			}
 			return fmt.Errorf("docker compose ps: %w", err)
 		}
 
@@ -35,7 +52,7 @@ var composeHealthCmd = &cobra.Command{
 			return nil
 		}
 
-		cli, err := dockerRuntime.OpenContainers()
+		cli, err := containerRuntime.OpenContainers()
 		if err != nil {
 			return fmt.Errorf("docker client: %w", err)
 		}
@@ -62,7 +79,7 @@ var composeHealthCmd = &cobra.Command{
 			}
 
 			clawType := labels["claw.type"]
-			if clawType == "" {
+			if clawType == "" || (isApple && (info.State == nil || !info.State.Running || info.State.HealthStatus != "")) {
 				status, detail := nativeContainerStatus(info)
 				fmt.Fprintf(w, "%s\t%s\t%s\n", serviceName, status, detail)
 				continue
@@ -77,7 +94,7 @@ var composeHealthCmd = &cobra.Command{
 			h, err := d.HealthProbe(driver.ContainerRef{
 				ContainerID: id,
 				ServiceName: serviceName,
-				Runtime:     dockerRuntime,
+				Runtime:     containerRuntime,
 			})
 			if err != nil {
 				fmt.Fprintf(w, "%s\t%s\t%s\n", serviceName, "error", err.Error())
@@ -102,6 +119,9 @@ func nativeContainerStatus(info engine.ContainerInfo) (string, string) {
 	}
 
 	if info.State.HealthStatus != "" {
+		if info.State.HealthDetail != "" {
+			return info.State.HealthStatus, info.State.HealthDetail
+		}
 		return info.State.HealthStatus, "native docker healthcheck"
 	}
 

@@ -38,9 +38,10 @@ type CompiledService struct {
 	Restart         string               `json:"-" yaml:"-"`
 	StopGracePeriod string               `json:"-" yaml:"-"`
 
-	compose        map[string]interface{}
-	environment    interface{}
-	hasEnvironment bool
+	compose            map[string]interface{}
+	environment        interface{}
+	hasEnvironment     bool
+	literalEnvironment map[string]bool
 }
 
 // CompiledResource represents a named network, named volume, network attachment,
@@ -88,6 +89,7 @@ type CompiledHealthcheck struct {
 type RuntimeEnvValue struct {
 	Value   string `json:"-" yaml:"-"`
 	Inherit bool
+	Literal bool
 }
 
 func (s CompiledService) RuntimeEnvironment() map[string]RuntimeEnvValue {
@@ -97,7 +99,7 @@ func (s CompiledService) RuntimeEnvironment() map[string]RuntimeEnvValue {
 	}
 	out := make(map[string]RuntimeEnvValue, len(values))
 	for key, value := range values {
-		out[key] = RuntimeEnvValue{Value: value.Value, Inherit: value.Passthrough}
+		out[key] = RuntimeEnvValue{Value: value.Value, Inherit: value.Passthrough, Literal: s.literalEnvironment[key]}
 	}
 	return out
 }

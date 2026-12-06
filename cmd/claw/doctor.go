@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 
 	"github.com/mostlydev/clawdapus/internal/doctor"
 	"github.com/mostlydev/clawdapus/internal/engine"
@@ -27,6 +28,11 @@ container CLI and its service. Nothing is started and no other runtime is tried.
 		if sel.Kind == engine.Apple {
 			for _, check := range applePreflight(cmd.Context()) {
 				results = append(results, doctor.CheckResult(check))
+			}
+			if file, err := lifecyclePodFile(); err == nil {
+				if needed, healthy := appleMonitorHealth(filepath.Dir(file)); needed && !healthy {
+					results = append(results, doctor.CheckResult{Name: "monitor", Detail: "Apple pod monitor is not running or is stale; re-run 'claw up -d'"})
+				}
 			}
 		} else {
 			results = doctor.RunAll()

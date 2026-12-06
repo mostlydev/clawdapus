@@ -24,9 +24,8 @@ func setRuntimeFlag(t *testing.T, value string) {
 	t.Setenv(engine.EnvVar, "")
 }
 
-// Every lifecycle command finds its pod through this resolver, so a pod
-// recorded on another runtime is refused before Docker is asked about it.
-func TestLifecycleCommandsRefuseAPodOnAnotherRuntime(t *testing.T) {
+// Docker-only commands refuse an Apple pod before asking Docker about it.
+func TestComposeResolverRefusesAPodOnAnotherRuntime(t *testing.T) {
 	dir := t.TempDir()
 	podFile := filepath.Join(dir, "claw-pod.yml")
 	for _, name := range []string{"claw-pod.yml", "compose.generated.yml"} {
@@ -51,7 +50,7 @@ func TestLifecycleCommandsRefuseAPodOnAnotherRuntime(t *testing.T) {
 
 	setRuntimeFlag(t, "")
 	journalPod(t, dir, engine.Apple)
-	if _, err := resolveComposeGeneratedPath(); err == nil || !strings.Contains(err.Error(), "cannot run pods in this version") {
+	if _, err := resolveComposeGeneratedPath(); err == nil || !strings.Contains(err.Error(), "requires a Docker Compose pod") {
 		t.Fatalf("apple pod: got %v", err)
 	}
 }

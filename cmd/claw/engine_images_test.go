@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mostlydev/clawdapus/internal/engine"
+	engineapple "github.com/mostlydev/clawdapus/internal/engine/apple"
 )
 
 // fakeImageStore records image operations in place of a runtime.
@@ -165,24 +166,24 @@ type recordingRunner struct {
 	result engine.Result
 }
 
-func (r *recordingRunner) Run(_ context.Context, name string, args ...string) (engine.Result, error) {
-	r.calls = append(r.calls, name+" "+strings.Join(args, " "))
+func (r *recordingRunner) RunPodCommand(_ context.Context, request engineapple.PodCommand) (engine.Result, error) {
+	r.calls = append(r.calls, "container "+strings.Join(request.Args, " "))
 	return r.result, nil
 }
 
 func TestAppleBuildRuntimeRunsAOneOffContainer(t *testing.T) {
 	runner := &recordingRunner{result: engine.Result{Stdout: []byte("1.2.3\n")}}
-	runtime := appleBuildRuntime{run: runner}
+	runtime := appleBuildRuntime{PodRuntime: engineapple.PodRuntime{Runner: runner}}
 	result, err := runtime.RunContainer(context.Background(), engine.RunOptions{Image: "runner:tmp", Args: []string{"runner", "--version"}, Remove: true})
 	if err != nil || string(result.Stdout) != "1.2.3\n" {
 		t.Fatalf("got %q, %v", result.Stdout, err)
 	}
-	if want := []string{"container run --rm runner:tmp runner --version"}; !reflect.DeepEqual(runner.calls, want) {
+	if want := []string{"container run --progress none --platform linux/arm64 --rm runner:tmp runner --version"}; !reflect.DeepEqual(runner.calls, want) {
 		t.Fatalf("calls = %v, want %v", runner.calls, want)
 	}
 
 	runner.result = engine.Result{ExitCode: 127, Stderr: []byte("no such command\n")}
-	if _, err := runtime.RunContainer(context.Background(), engine.RunOptions{Image: "runner:tmp"}); err == nil || !strings.Contains(err.Error(), "no such command") {
+	if _, err := runtime.RunContainer(context.Background(), engine.RunOptions{Image: "runner:tmp"}); err == nil || !strings.Contains(err.Error(), "127") {
 		t.Fatalf("a failed probe must be an error, got %v", err)
 	}
 }
