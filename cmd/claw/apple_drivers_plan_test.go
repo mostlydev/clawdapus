@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -160,9 +161,12 @@ services:
 
 func TestPrepareAppleOpenClawStatePermissions(t *testing.T) {
 	dir := t.TempDir()
-	rootState := filepath.Join(dir, "root-state")
-	nonRootState := filepath.Join(dir, "nonroot-state")
-	for _, p := range []string{rootState, nonRootState} {
+	rootImgState := filepath.Join(dir, "root-img-state")
+	emptyImgState := filepath.Join(dir, "empty-img-state")
+	nonRootImgState := filepath.Join(dir, "nonroot-img-state")
+	nonRootComposeState := filepath.Join(dir, "nonroot-compose-state")
+	rootOverrideState := filepath.Join(dir, "root-override-state")
+	for _, p := range []string{rootImgState, emptyImgState, nonRootImgState, nonRootComposeState, rootOverrideState} {
 		if err := os.MkdirAll(p, 0o777); err != nil {
 			t.Fatal(err)
 		}
@@ -173,34 +177,54 @@ func TestPrepareAppleOpenClawStatePermissions(t *testing.T) {
 
 	compiled := &pod.CompiledPod{
 		Services: []pod.CompiledService{
-			{Name: "assistant", BaseName: "assistant", User: ""},
-			{Name: "nonroot", BaseName: "nonroot", User: "1000:1000"},
+			{Name: "root-img", BaseName: "root-img", Image: "openclaw-root:latest", User: ""},
+			{Name: "empty-img", BaseName: "empty-img", Image: "openclaw-empty:latest", User: ""},
+			{Name: "nonroot-img", BaseName: "nonroot-img", Image: "openclaw-uid1000:latest", User: ""},
+			{Name: "nonroot-compose", BaseName: "nonroot-compose", Image: "openclaw-root:latest", User: "1000:1000"},
+			{Name: "root-override", BaseName: "root-override", Image: "openclaw-uid1000:latest", User: "0:1000"},
 		},
 	}
 	results := map[string]*driver.MaterializeResult{
-		"assistant": {Mounts: []driver.Mount{{HostPath: rootState, ContainerPath: "/root/.openclaw/state"}}},
-		"nonroot":   {Mounts: []driver.Mount{{HostPath: nonRootState, ContainerPath: "/root/.openclaw/state"}}},
+		"root-img":        {Mounts: []driver.Mount{{HostPath: rootImgState, ContainerPath: "/root/.openclaw/state"}}},
+		"empty-img":       {Mounts: []driver.Mount{{HostPath: emptyImgState, ContainerPath: "/root/.openclaw/state"}}},
+		"nonroot-img":     {Mounts: []driver.Mount{{HostPath: nonRootImgState, ContainerPath: "/root/.openclaw/state"}}},
+		"nonroot-compose": {Mounts: []driver.Mount{{HostPath: nonRootComposeState, ContainerPath: "/root/.openclaw/state"}}},
+		"root-override":   {Mounts: []driver.Mount{{HostPath: rootOverrideState, ContainerPath: "/root/.openclaw/state"}}},
 	}
 	resolved := map[string]*driver.ResolvedClaw{
-		"assistant": {ClawType: "openclaw"},
-		"nonroot":   {ClawType: "openclaw"},
+		"root-img":        {ClawType: "openclaw"},
+		"empty-img":       {ClawType: "openclaw"},
+		"nonroot-img":     {ClawType: "openclaw"},
+		"nonroot-compose": {ClawType: "openclaw"},
+		"root-override":   {ClawType: "openclaw"},
+	}
+	images := &appleCompilerStore{
+		inventory: map[string]engine.ImageInfo{
+			"openclaw-root:latest":    {ID: "sha256:aaa", User: "root"},
+			"openclaw-empty:latest":   {ID: "sha256:ccc", User: ""},
+			"openclaw-uid1000:latest": {ID: "sha256:bbb", User: "1000:1000"},
+		},
 	}
 
-	if err := prepareAppleOpenClawStatePermissions(compiled, results, resolved); err != nil {
+	if err := prepareAppleOpenClawStatePermissions(context.Background(), compiled, results, resolved, images); err != nil {
 		t.Fatalf("prepareAppleOpenClawStatePermissions: %v", err)
 	}
-	rootInfo, err := os.Stat(rootState)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := rootInfo.Mode().Perm(); got != 0o700 {
-		t.Fatalf("root openclaw state perm = %#o, want 0700", got)
-	}
-	nonRootInfo, err := os.Stat(nonRootState)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := nonRootInfo.Mode().Perm(); got != 0o777 {
-		t.Fatalf("non-root openclaw state perm = %#o, want 0777", got)
+	for name, tc := range map[string]struct {
+		path string
+		want os.FileMode
+	}{
+		"root image default":        {rootImgState, 0o700},
+		"empty image user default":  {emptyImgState, 0o700},
+		"non-root image default":    {nonRootImgState, 0o777},
+		"explicit compose non-root": {nonRootComposeState, 0o777},
+		"explicit compose root":     {rootOverrideState, 0o700},
+	} {
+		info, err := os.Stat(tc.path)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := info.Mode().Perm(); got != tc.want {
+			t.Fatalf("%s: state perm = %#o, want %#o", name, got, tc.want)
+		}
 	}
 }

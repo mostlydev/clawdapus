@@ -59,6 +59,7 @@ func imageInfo(info types.ImageInspect) engine.ImageInfo {
 			result.Labels = info.Config.Labels
 		}
 		result.Environment = info.Config.Env
+		result.User = info.Config.User
 		result.Volumes = info.Config.Volumes
 	}
 	return result

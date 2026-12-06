@@ -51,6 +51,7 @@ type Image struct {
 	Digest      string
 	Labels      map[string]string
 	Environment []string
+	User        string
 	Volumes     map[string]struct{}
 	Platforms   []Platform
 }
@@ -67,6 +68,7 @@ type inspectedImage struct {
 			Config struct {
 				Labels  map[string]string   `json:"Labels"`
 				Env     []string            `json:"Env"`
+				User    string              `json:"User"`
 				Volumes map[string]struct{} `json:"Volumes"`
 			} `json:"config"`
 		} `json:"config"`
@@ -156,6 +158,7 @@ func nativeImage(ref string, inspected inspectedImage) (*Image, error) {
 			image.Digest = variant.Digest
 			image.Labels = variant.Config.Config.Labels
 			image.Environment = variant.Config.Config.Env
+			image.User = variant.Config.Config.User
 			image.Volumes = variant.Config.Config.Volumes
 		}
 	}

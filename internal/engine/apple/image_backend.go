@@ -49,6 +49,7 @@ func (b *ImageBackend) ImageInspect(ctx context.Context, ref string) (engine.Ima
 		RepoTags:    refs,
 		Labels:      image.Labels,
 		Environment: image.Environment,
+		User:        image.User,
 		Volumes:     image.Volumes,
 	}
 	if info.Labels == nil {

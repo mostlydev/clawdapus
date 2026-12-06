@@ -183,7 +183,7 @@ func applyAppleCompiledPod(ctx context.Context, state engine.State, lock *engine
 			}
 		}
 	}
-	if err := prepareAppleOpenClawStatePermissions(compiled, results, resolved); err != nil {
+	if err := prepareAppleOpenClawStatePermissions(ctx, compiled, results, resolved, images); err != nil {
 		return false, err
 	}
 	plan, err := apple.PlanPod(compiled, apple.PlanOptions{State: state, Environment: runtimeEnv, TrustedFiles: trusted, Dependencies: deps, DriverTypes: driverTypes, AllowImplicitProxyVM: allowVM})
@@ -226,19 +226,22 @@ func applyAppleCompiledPod(ctx context.Context, state engine.State, lock *engine
 }
 
 // prepareAppleOpenClawStatePermissions sets mode 0700 on OpenClaw's durable
-// /root/.openclaw/state host directories for Apple pods running as root.
+// /root/.openclaw/state host directories for Apple pods whose effective user
+// (Compose user: override, or the image's default Config.User) is root.
 // Apple virtiofs rejects chmod on a bind-mount root with EPERM while allowing
 // chmod on child files; OpenClaw's applyPrivateModeSync tolerates that EPERM
 // only when the mounted state directory already has restrictive 0700 mode.
-// Docker pods are unaffected because openclaw Materialize keeps 0777.
-func prepareAppleOpenClawStatePermissions(compiled *pod.CompiledPod, results map[string]*driver.MaterializeResult, resolved map[string]*driver.ResolvedClaw) error {
+// Non-root OpenClaw images (whether configured via Compose user: or image USER)
+// keep 0777 so Apple virtiofs 0:0 binds remain accessible, and Docker pods are
+// unaffected because openclaw Materialize keeps 0777.
+func prepareAppleOpenClawStatePermissions(ctx context.Context, compiled *pod.CompiledPod, results map[string]*driver.MaterializeResult, resolved map[string]*driver.ResolvedClaw, images *appleCompilerStore) error {
 	if compiled == nil {
 		return nil
 	}
-	userByBase := map[string]string{}
+	svcByBase := map[string]pod.CompiledService{}
 	for _, svc := range compiled.Services {
-		if _, exists := userByBase[svc.BaseName]; !exists {
-			userByBase[svc.BaseName] = strings.TrimSpace(svc.User)
+		if _, exists := svcByBase[svc.BaseName]; !exists {
+			svcByBase[svc.BaseName] = svc
 		}
 	}
 	for service, result := range results {
@@ -246,7 +249,22 @@ func prepareAppleOpenClawStatePermissions(compiled *pod.CompiledPod, results map
 		if rc == nil || rc.ClawType != "openclaw" || result == nil {
 			continue
 		}
-		if !isAppleDefaultRootUser(userByBase[service]) {
+		compiledSvc, ok := svcByBase[service]
+		if !ok {
+			continue
+		}
+		effectiveUser := strings.TrimSpace(compiledSvc.User)
+		if effectiveUser == "" {
+			if images == nil || compiledSvc.Image == "" {
+				continue
+			}
+			info, err := images.image(ctx, compiledSvc.Image)
+			if err != nil {
+				return fmt.Errorf("service %q: inspect Apple OpenClaw image user: %w", service, err)
+			}
+			effectiveUser = strings.TrimSpace(info.User)
+		}
+		if !isAppleDefaultRootUser(effectiveUser) {
 			continue
 		}
 		for _, mount := range result.Mounts {
@@ -272,10 +290,11 @@ func prepareAppleOpenClawStatePermissions(compiled *pod.CompiledPod, results map
 }
 
 func isAppleDefaultRootUser(user string) bool {
-	switch strings.TrimSpace(user) {
-	case "", "root", "0", "0:0", "root:root":
+	u := strings.TrimSpace(user)
+	if u == "" {
 		return true
-	default:
-		return false
 	}
+	uid, _, _ := strings.Cut(u, ":")
+	uid = strings.TrimSpace(uid)
+	return uid == "root" || uid == "0"
 }
