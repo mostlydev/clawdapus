@@ -12,6 +12,7 @@ import (
 )
 
 func TestResolveComposeGeneratedPathDefaultMissing(t *testing.T) {
+	setRuntimeFlag(t, "docker")
 	// Run from a temp dir with no compose.generated.yml
 	orig, _ := os.Getwd()
 	dir := t.TempDir()
@@ -68,6 +69,7 @@ func TestResolveComposeGeneratedPathWithPodFile(t *testing.T) {
 }
 
 func TestResolveComposeGeneratedPathWithPodFileMissingGenerated(t *testing.T) {
+	setRuntimeFlag(t, "docker")
 	dir := t.TempDir()
 	podDir := filepath.Join(dir, "examples", "openclaw")
 	os.MkdirAll(podDir, 0755)

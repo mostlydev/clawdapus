@@ -16,7 +16,7 @@ Clawdapus treats the agent as an untrusted workload. It is the layer below the f
 
 ## Quickstart (5 minutes)
 
-**You need:** Docker Desktop, an [OpenRouter](https://openrouter.ai/) API key, a provider route/account that meets the [data policy](https://clawdapus.dev/guide/data-policy), and a Discord bot token + guild ID (see [Discord setup guide](./examples/quickstart/README.md#discord-bot-setup)).
+**You need:** On Apple Silicon Macs (macOS 26+), Apple's `container` runtime (the default on `darwin/arm64`) or Docker (`--runtime docker` / `CLAW_RUNTIME=docker`); on Linux, Windows, and Intel Macs, Docker (Docker Engine, Docker Desktop, or OrbStack). You also need an [OpenRouter](https://openrouter.ai/) API key, a provider route/account that meets the [data policy](https://clawdapus.dev/guide/data-policy), and a Discord bot token + guild ID (see [Discord setup guide](./examples/quickstart/README.md#discord-bot-setup)).
 
 ```bash
 # Install
@@ -48,7 +48,7 @@ claw up -d
 claw ps        # assistant + cllama both running
 claw health    # both healthy
 
-# Run any docker compose command against the pod
+# Run any docker compose command against the pod (Docker runtime only)
 claw compose exec assistant bash
 claw compose restart cllama
 claw compose top
@@ -56,6 +56,8 @@ claw compose top
 # 4. tear the pod down when you're done
 claw down
 ```
+
+**Container runtimes:** `claw` selects the runtime from `--runtime auto|docker|apple`, then `CLAW_RUNTIME`, then the host default — **Apple containers** on Apple Silicon Macs (`darwin/arm64`) and **Docker Compose** everywhere else. There is no silent fallback: if Apple's `container` service is stopped, `claw` tells you to run `container system start` or pass `--runtime docker`. Pods that use `claw-api`, schedules, `clawdash`, `claw runs`, `claw compose`, or stdio MCP sidecars require `--runtime docker` (see the [CLI runtime compatibility matrix](https://clawdapus.dev/guide/cli#runtime-compatibility)).
 
 ### Provider policy setup
 

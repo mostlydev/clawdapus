@@ -226,10 +226,11 @@ func parseReadiness(s PlannedService) (readinessConfig, error) {
 	}
 	words := make([]string, len(h.Test)-1)
 	for i, word := range h.Test[1:] {
-		if strings.Contains(strings.ReplaceAll(word, "$$", ""), "$") || strings.ContainsRune(word, 0) {
+		unescaped, err := unescapeComposeLiteral(word)
+		if err != nil {
 			return c, fmt.Errorf("escape guest dollars in Apple healthchecks as $$")
 		}
-		words[i] = strings.ReplaceAll(word, "$$", "$")
+		words[i] = unescaped
 	}
 	switch h.Test[0] {
 	case "CMD":

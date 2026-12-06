@@ -23,7 +23,9 @@ func (r PodRuntime) DownPod(ctx context.Context, ref engine.PodRef, streams engi
 	if err != nil {
 		return err
 	}
-	observed, err := r.inventory(ctx, false)
+	invCtx, cancelInv := context.WithTimeout(ctx, appleCleanupStepTimeout)
+	observed, err := r.inventory(invCtx, false)
+	cancelInv()
 	if err != nil {
 		return err
 	}
@@ -82,7 +84,9 @@ func (r PodRuntime) DownPod(ctx context.Context, ref engine.PodRef, streams engi
 }
 
 func (r PodRuntime) removeNetwork(ctx context.Context, state engine.State, name string) error {
-	networks, err := r.networks(ctx)
+	listCtx, cancelList := context.WithTimeout(ctx, appleCleanupStepTimeout)
+	networks, err := r.networks(listCtx)
+	cancelList()
 	if err != nil {
 		return err
 	}
@@ -93,10 +97,15 @@ func (r PodRuntime) removeNetwork(ctx context.Context, state engine.State, name 
 	if !belongsTo(obj.Configuration.Labels, state) {
 		return fmt.Errorf("refusing to remove unowned Apple network %q", name)
 	}
-	if _, err := r.checked(ctx, PodCommand{Args: []string{"network", "delete", name}}); err != nil {
+	delCtx, cancelDel := context.WithTimeout(ctx, appleCleanupStepTimeout)
+	_, err = r.checked(delCtx, PodCommand{Args: []string{"network", "delete", name}})
+	cancelDel()
+	if err != nil {
 		return err
 	}
-	networks, err = r.networks(ctx)
+	verifyCtx, cancelVerify := context.WithTimeout(ctx, appleCleanupStepTimeout)
+	networks, err = r.networks(verifyCtx)
+	cancelVerify()
 	if err != nil {
 		return err
 	}
@@ -142,7 +151,11 @@ func removeGenerationDir(dir, id string) error {
 	if err != nil {
 		return err
 	}
-	return os.RemoveAll(path)
+	if err := os.RemoveAll(path); err != nil {
+		return err
+	}
+	_ = os.Remove(filepath.Join(dir, ".claw-apple"))
+	return nil
 }
 
 func writeArtifact(path string, content []byte) error {

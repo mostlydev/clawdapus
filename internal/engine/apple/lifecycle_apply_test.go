@@ -239,3 +239,189 @@ func TestAppleOwnershipWithoutOptionalPodDisplayName(t *testing.T) {
 		t.Fatalf("unnamed pod should omit the display label without losing ownership: %v", labels)
 	}
 }
+
+type scriptedPodRunner struct {
+	fn func(context.Context, PodCommand) (engine.Result, error)
+}
+
+func (s scriptedPodRunner) RunPodCommand(ctx context.Context, cmd PodCommand) (engine.Result, error) {
+	return s.fn(ctx, cmd)
+}
+
+func TestAppleRemoveOwnedContainerCapsStopGraceAndBoundsUnresponsiveVM(t *testing.T) {
+	origBuf, origStep := appleStopBuffer, appleCleanupStepTimeout
+	appleStopBuffer = 25 * time.Millisecond
+	appleCleanupStepTimeout = 40 * time.Millisecond
+	t.Cleanup(func() {
+		appleStopBuffer = origBuf
+		appleCleanupStepTimeout = origStep
+	})
+
+	state, err := engine.NewState(engine.Apple, "fixture", filepath.Join(t.TempDir(), "claw-pod.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := resourceID(state.PodID, "service", "assistant")
+	makeContainer := func(stopLabel string) appleContainer {
+		var c appleContainer
+		c.Configuration.ID = id
+		c.Configuration.Labels = podLabels(state)
+		c.Configuration.Labels[serviceLabel] = "assistant"
+		c.Configuration.Labels[generationLabel] = "0123456789abcdef0123456789abcdef"
+		c.Configuration.Labels[specHashLabel] = "abc"
+		c.Configuration.Labels[stopTimeLabel] = stopLabel
+		c.Status.State = "running"
+		return c
+	}
+
+	t.Run("caps-335s-grace-to-30s", func(t *testing.T) {
+		item := makeContainer("335")
+		var gotStopDelay string
+		deleted := false
+		rt := PodRuntime{Runner: scriptedPodRunner{fn: func(_ context.Context, cmd PodCommand) (engine.Result, error) {
+			switch cmd.Args[0] {
+			case "inspect":
+				b, _ := json.Marshal([]appleContainer{item})
+				return engine.Result{Stdout: b}, nil
+			case "stop":
+				if len(cmd.Args) >= 3 && cmd.Args[1] == "--time" {
+					gotStopDelay = cmd.Args[2]
+				}
+				item.Status.State = "stopped"
+				return engine.Result{}, nil
+			case "delete":
+				deleted = true
+				return engine.Result{}, nil
+			case "list":
+				if deleted {
+					return engine.Result{Stdout: []byte("[]")}, nil
+				}
+				b, _ := json.Marshal([]appleContainer{item})
+				return engine.Result{Stdout: b}, nil
+			default:
+				return engine.Result{}, fmt.Errorf("unexpected cmd %v", cmd.Args)
+			}
+		}}}
+		if err := rt.removeOwnedContainer(context.Background(), state, item, engine.Streams{}); err != nil {
+			t.Fatalf("removeOwnedContainer failed: %v", err)
+		}
+		if gotStopDelay != "30" {
+			t.Fatalf("stop --time = %q, want %q", gotStopDelay, "30")
+		}
+	})
+
+	t.Run("escalates-to-force-delete-when-stop-and-kill-fail", func(t *testing.T) {
+		item := makeContainer("0")
+		var verbs []string
+		deleted := false
+		rt := PodRuntime{Runner: scriptedPodRunner{fn: func(ctx context.Context, cmd PodCommand) (engine.Result, error) {
+			verbs = append(verbs, strings.Join(cmd.Args, " "))
+			switch cmd.Args[0] {
+			case "inspect":
+				b, _ := json.Marshal([]appleContainer{item})
+				return engine.Result{Stdout: b}, nil
+			case "stop":
+				<-ctx.Done()
+				return engine.Result{ExitCode: -1}, ctx.Err()
+			case "kill":
+				return engine.Result{ExitCode: 1}, nil
+			case "delete":
+				if len(cmd.Args) < 3 || cmd.Args[1] != "--force" {
+					return engine.Result{}, fmt.Errorf("expected delete --force, got %v", cmd.Args)
+				}
+				deleted = true
+				return engine.Result{}, nil
+			case "list":
+				if deleted {
+					return engine.Result{Stdout: []byte("[]")}, nil
+				}
+				b, _ := json.Marshal([]appleContainer{item})
+				return engine.Result{Stdout: b}, nil
+			default:
+				return engine.Result{}, fmt.Errorf("unexpected cmd %v", cmd.Args)
+			}
+		}}}
+		if err := rt.removeOwnedContainer(context.Background(), state, item, engine.Streams{}); err != nil {
+			t.Fatalf("force-delete escalation failed: %v", err)
+		}
+		joined := strings.Join(verbs, "\n")
+		for _, want := range []string{"stop --time 0", "kill --signal KILL", "delete --force"} {
+			if !strings.Contains(joined, want) {
+				t.Fatalf("missing expected escalation step %q in:\n%s", want, joined)
+			}
+		}
+	})
+
+	t.Run("bounds-wedged-vm-with-recovery-guidance", func(t *testing.T) {
+		item := makeContainer("0")
+		rt := PodRuntime{Runner: scriptedPodRunner{fn: func(ctx context.Context, cmd PodCommand) (engine.Result, error) {
+			switch cmd.Args[0] {
+			case "inspect":
+				b, _ := json.Marshal([]appleContainer{item})
+				return engine.Result{Stdout: b}, nil
+			case "stop", "kill", "delete":
+				<-ctx.Done()
+				return engine.Result{ExitCode: -1}, ctx.Err()
+			default:
+				return engine.Result{}, fmt.Errorf("unexpected cmd %v", cmd.Args)
+			}
+		}}}
+		start := time.Now()
+		err := rt.removeOwnedContainer(context.Background(), state, item, engine.Streams{})
+		elapsed := time.Since(start)
+		if err == nil {
+			t.Fatal("expected error for wedged VM")
+		}
+		if elapsed > 2*time.Second {
+			t.Fatalf("removeOwnedContainer took %s on wedged VM, expected bounded failure", elapsed)
+		}
+		for _, want := range []string{id, "container delete --force", "container system stop && container system start"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("error %q missing %q", err.Error(), want)
+			}
+		}
+	})
+
+	t.Run("refuses-force-delete-when-ownership-changes-after-kill", func(t *testing.T) {
+		item := makeContainer("0")
+		foreign := makeContainer("0")
+		foreign.Configuration.Labels = map[string]string{
+			podIDLabel:      "other-pod-id",
+			serviceLabel:    "assistant",
+			generationLabel: "fedcba9876543210fedcba9876543210",
+			specHashLabel:   "other",
+		}
+		inspects := 0
+		var verbs []string
+		rt := PodRuntime{Runner: scriptedPodRunner{fn: func(ctx context.Context, cmd PodCommand) (engine.Result, error) {
+			verbs = append(verbs, strings.Join(cmd.Args, " "))
+			switch cmd.Args[0] {
+			case "inspect":
+				inspects++
+				if inspects >= 3 {
+					b, _ := json.Marshal([]appleContainer{foreign})
+					return engine.Result{Stdout: b}, nil
+				}
+				b, _ := json.Marshal([]appleContainer{item})
+				return engine.Result{Stdout: b}, nil
+			case "stop":
+				<-ctx.Done()
+				return engine.Result{ExitCode: -1}, ctx.Err()
+			case "kill":
+				return engine.Result{ExitCode: 1}, nil
+			case "delete":
+				t.Fatalf("delete must not be called after foreign ownership was observed: %v", cmd.Args)
+				return engine.Result{}, nil
+			default:
+				return engine.Result{}, fmt.Errorf("unexpected cmd %v", cmd.Args)
+			}
+		}}}
+		err := rt.removeOwnedContainer(context.Background(), state, item, engine.Streams{})
+		if err == nil || !strings.Contains(err.Error(), "ownership changed after kill") {
+			t.Fatalf("expected ownership refusal before force-delete, got: %v", err)
+		}
+		if inspects != 3 {
+			t.Fatalf("expected 3 inspects (initial, pre-kill, pre-force-delete), got %d (%v)", inspects, verbs)
+		}
+	})
+}

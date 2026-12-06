@@ -32,6 +32,7 @@ type ImageInfo struct {
 	RepoDigests []string
 	Labels      map[string]string
 	Environment []string
+	User        string
 	Volumes     map[string]struct{}
 	Platforms   []Platform
 }

@@ -49,6 +49,7 @@ type PlannedService struct {
 	Dependencies []string `json:"depends_on,omitempty"`
 	Networks     []string `json:"networks"`
 	Ports        []string `json:"ports,omitempty"`
+	Memory       string   `json:"memory,omitempty"`
 	ReadOnly     bool     `json:"read_only,omitempty"`
 
 	source      pod.CompiledService

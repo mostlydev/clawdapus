@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"maps"
+	"math"
 	"net"
 	"slices"
 	"strconv"
@@ -47,7 +48,7 @@ func compilePodService(svc pod.CompiledService, opts PlanOptions, networks, volu
 	raw := svc.ComposeFields()
 	for _, key := range slices.Sorted(maps.Keys(svc.ExtraCompose())) {
 		switch key {
-		case "build", "command", "entrypoint", "init", "cap_add", "cap_drop":
+		case "build", "command", "entrypoint", "init", "cap_add", "cap_drop", "mem_limit", "deploy":
 			continue
 		}
 		return s, fmt.Errorf("Apple runtime does not support Compose field %q; use --runtime docker", key)
@@ -101,6 +102,14 @@ func compilePodService(svc pod.CompiledService, opts PlanOptions, networks, volu
 	}
 	if s.ReadOnly {
 		s.args = append(s.args, "--read-only")
+	}
+	memory, err := resolveAppleServiceMemory(raw, s.driverType)
+	if err != nil {
+		return s, err
+	}
+	if memory != "" {
+		s.Memory = memory
+		s.args = append(s.args, "--memory", memory)
 	}
 	if value, ok := raw["init"]; ok {
 		init, valid := value.(bool)
@@ -275,10 +284,11 @@ func commandWords(raw any) ([]string, error) {
 		return nil, fmt.Errorf("invalid command syntax")
 	}
 	for i, word := range words {
-		if strings.Contains(strings.ReplaceAll(word, "$$", ""), "$") || strings.ContainsRune(word, 0) {
+		unescaped, err := unescapeComposeLiteral(word)
+		if err != nil {
 			return nil, fmt.Errorf("use environment variables and escape guest dollars as $$")
 		}
-		words[i] = strings.ReplaceAll(word, "$$", "$")
+		words[i] = unescaped
 	}
 	return words, nil
 }
@@ -309,4 +319,165 @@ func publishPort(port pod.CompiledPort) (string, error) {
 func validPort(s string) bool {
 	value, err := strconv.ParseUint(s, 10, 16)
 	return err == nil && value != 0
+}
+
+// defaultAppleDriverMemory returns the Apple VM memory size for managed runner
+// types whose working set exceeds Apple container's 1 GiB VM default.
+// OpenClaw (Node.js 24 + gateway + plugins) idles around 1.1 GiB on Linux and
+// wedges a 1 GiB VM under memory pressure; Python-based runners (Hermes,
+// Nanobot) also need headroom above 1 GiB for tool subprocesses.
+func defaultAppleDriverMemory(driverType string) string {
+	switch driverType {
+	case "openclaw":
+		return "4G"
+	case "hermes", "nanobot":
+		return "2G"
+	default:
+		return ""
+	}
+}
+
+func resolveAppleServiceMemory(raw map[string]any, driverType string) (string, error) {
+	var memLimit string
+	if value, ok := raw["mem_limit"]; ok && value != nil {
+		parsed, err := parseComposeMemory(value)
+		if err != nil {
+			return "", fmt.Errorf("Apple mem_limit: %w", err)
+		}
+		memLimit = parsed
+	}
+	deployLimit, err := parseDeployMemoryLimit(raw["deploy"])
+	if err != nil {
+		return "", err
+	}
+	if memLimit != "" && deployLimit != "" && memLimit != deployLimit {
+		return "", fmt.Errorf("Apple service declares conflicting mem_limit (%s) and deploy.resources.limits.memory (%s)", memLimit, deployLimit)
+	}
+	if memLimit != "" {
+		return memLimit, nil
+	}
+	if deployLimit != "" {
+		return deployLimit, nil
+	}
+	return defaultAppleDriverMemory(driverType), nil
+}
+
+func parseDeployMemoryLimit(raw any) (string, error) {
+	if raw == nil {
+		return "", nil
+	}
+	deployMap, ok := raw.(map[string]any)
+	if !ok {
+		return "", fmt.Errorf("Apple deploy must be a mapping")
+	}
+	for _, key := range slices.Sorted(maps.Keys(deployMap)) {
+		if key != "resources" {
+			return "", fmt.Errorf("Apple runtime does not support Compose field \"deploy.%s\"; use --runtime docker", key)
+		}
+	}
+	resourcesRaw := deployMap["resources"]
+	if resourcesRaw == nil {
+		return "", nil
+	}
+	resourcesMap, ok := resourcesRaw.(map[string]any)
+	if !ok {
+		return "", fmt.Errorf("Apple deploy.resources must be a mapping")
+	}
+	for _, key := range slices.Sorted(maps.Keys(resourcesMap)) {
+		if key != "limits" {
+			return "", fmt.Errorf("Apple runtime does not support Compose field \"deploy.resources.%s\"; use --runtime docker", key)
+		}
+	}
+	limitsRaw := resourcesMap["limits"]
+	if limitsRaw == nil {
+		return "", nil
+	}
+	limitsMap, ok := limitsRaw.(map[string]any)
+	if !ok {
+		return "", fmt.Errorf("Apple deploy.resources.limits must be a mapping")
+	}
+	for _, key := range slices.Sorted(maps.Keys(limitsMap)) {
+		if key != "memory" {
+			return "", fmt.Errorf("Apple runtime does not support Compose field \"deploy.resources.limits.%s\"; use --runtime docker", key)
+		}
+	}
+	memRaw, ok := limitsMap["memory"]
+	if !ok || memRaw == nil {
+		return "", nil
+	}
+	parsed, err := parseComposeMemory(memRaw)
+	if err != nil {
+		return "", fmt.Errorf("Apple deploy.resources.limits.memory: %w", err)
+	}
+	return parsed, nil
+}
+
+func parseComposeMemory(raw any) (string, error) {
+	const (
+		kib = 1024.0
+		mib = 1024.0 * kib
+		gib = 1024.0 * mib
+		tib = 1024.0 * gib
+		pib = 1024.0 * tib
+	)
+	var bytes float64
+	switch v := raw.(type) {
+	case int:
+		bytes = float64(v)
+	case int64:
+		bytes = float64(v)
+	case uint64:
+		bytes = float64(v)
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || math.Trunc(v) != v {
+			return "", fmt.Errorf("requires a whole byte count or memory size string (e.g. 2g, 2048m)")
+		}
+		bytes = v
+	case string:
+		s := strings.TrimSpace(v)
+		if s == "" || strings.Contains(s, "$") {
+			return "", fmt.Errorf("requires a literal memory size (e.g. 2g, 2048m)")
+		}
+		idx := 0
+		for idx < len(s) && ((s[idx] >= '0' && s[idx] <= '9') || s[idx] == '.') {
+			idx++
+		}
+		if idx == 0 {
+			return "", fmt.Errorf("invalid memory size %q", v)
+		}
+		num, err := strconv.ParseFloat(s[:idx], 64)
+		if err != nil || math.IsNaN(num) || math.IsInf(num, 0) {
+			return "", fmt.Errorf("invalid memory size %q", v)
+		}
+		unit := strings.ToLower(strings.TrimSpace(s[idx:]))
+		var mult float64
+		switch unit {
+		case "", "b":
+			mult = 1
+		case "k", "kb", "ki", "kib":
+			mult = kib
+		case "m", "mb", "mi", "mib":
+			mult = mib
+		case "g", "gb", "gi", "gib":
+			mult = gib
+		case "t", "tb", "ti", "tib":
+			mult = tib
+		default:
+			return "", fmt.Errorf("unsupported memory unit in %q", v)
+		}
+		bytes = num * mult
+	default:
+		return "", fmt.Errorf("requires a literal memory size (e.g. 2g, 2048m)")
+	}
+	if bytes <= 0 || math.IsNaN(bytes) || math.IsInf(bytes, 0) || bytes > pib {
+		return "", fmt.Errorf("memory size must be positive and within Apple VM limits")
+	}
+	if bytes < mib {
+		return "", fmt.Errorf("Apple containers require at least 1 MiB of memory")
+	}
+	miBytes := int64(math.Ceil(bytes / mib))
+	if miBytes%1024 == 0 {
+		return fmt.Sprintf("%dG", miBytes/1024), nil
+	}
+	return fmt.Sprintf("%dM", miBytes), nil
 }

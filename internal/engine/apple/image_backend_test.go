@@ -75,6 +75,41 @@ func TestImageInspectListsEveryReferenceToTheImage(t *testing.T) {
 	}
 }
 
+func TestImageInspectReadsVariantConfigUser(t *testing.T) {
+	const inspectJSON = `[{
+		"id": "sha256:1111",
+		"configuration": {"name": "openclaw-nonroot:latest"},
+		"variants": [{
+			"digest": "sha256:2222",
+			"platform": {"os": "linux", "architecture": "arm64"},
+			"config": {
+				"config": {
+					"User": "1000:1000",
+					"Labels": {"claw.type": "openclaw"}
+				}
+			}
+		}]
+	}]`
+	images, _ := newImages(t, func(args []string) (engine.Result, error) {
+		switch args[1] {
+		case "inspect":
+			return engine.Result{Stdout: []byte(inspectJSON)}, nil
+		case "list":
+			return engine.Result{Stdout: []byte("[]")}, nil
+		}
+		t.Fatalf("unexpected call: %v", args)
+		return engine.Result{}, nil
+	})
+	backend := &ImageBackend{Images: images}
+	info, err := backend.ImageInspect(context.Background(), "openclaw-nonroot:latest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.User != "1000:1000" {
+		t.Fatalf("User = %q, want %q", info.User, "1000:1000")
+	}
+}
+
 func TestImageInspectAndExistsKeepTheMissingImageDistinct(t *testing.T) {
 	images, _ := newImages(t, func([]string) (engine.Result, error) {
 		return failed("Error: image not found: nope:latest"), nil

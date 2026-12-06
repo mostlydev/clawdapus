@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,17 +56,86 @@ func TestComposeResolverRefusesAPodOnAnotherRuntime(t *testing.T) {
 	}
 }
 
+func setCurrentHost(t *testing.T, host engine.Host) {
+	t.Helper()
+	previous := currentHost
+	currentHost = func() engine.Host { return host }
+	t.Cleanup(func() { currentHost = previous })
+}
+
+func setApplePreflight(t *testing.T, checks []engine.Check) {
+	t.Helper()
+	previous := applePreflight
+	applePreflight = func(context.Context) []engine.Check { return checks }
+	t.Cleanup(func() { applePreflight = previous })
+}
+
 func TestUpFollowsTheJournalAndRefusesASwitch(t *testing.T) {
+	setCurrentHost(t, engine.Host{OS: "linux", Arch: "amd64"})
 	dir := t.TempDir()
 	setRuntimeFlag(t, "")
 	if kind, err := requireUpRuntime(dir); err != nil || kind != engine.Docker {
-		t.Fatalf("fresh pod: got %q, %v", kind, err)
+		t.Fatalf("fresh pod on linux: got %q, %v", kind, err)
 	}
 
 	journalPod(t, dir, engine.Docker)
 	setRuntimeFlag(t, "apple")
 	if _, err := requireUpRuntime(dir); err == nil || !strings.Contains(err.Error(), "claw down") {
 		t.Fatalf("switching a pod that is up: got %v", err)
+	}
+}
+
+func TestUpDefaultsToAppleOnAppleSiliconWithoutSilentFallback(t *testing.T) {
+	setCurrentHost(t, engine.Host{OS: "darwin", Arch: "arm64"})
+	dir := t.TempDir()
+
+	// Ready Apple host defaults to Apple with no flag or env set.
+	setRuntimeFlag(t, "")
+	setApplePreflight(t, []engine.Check{{Name: "apple", OK: true}})
+	if kind, err := requireUpRuntime(dir); err != nil || kind != engine.Apple {
+		t.Fatalf("fresh pod on apple silicon: got %q, %v", kind, err)
+	}
+
+	// Explicit --runtime docker overrides the Apple Silicon default.
+	setRuntimeFlag(t, "docker")
+	if kind, err := requireUpRuntime(dir); err != nil || kind != engine.Docker {
+		t.Fatalf("explicit docker override on apple silicon: got %q, %v", kind, err)
+	}
+
+	// Stopped or missing Apple service fails closed with no fallback to Docker.
+	setRuntimeFlag(t, "")
+	setApplePreflight(t, []engine.Check{{
+		Name:   "container service",
+		OK:     false,
+		Detail: `status is "unregistered"; run 'container system start' or pass --runtime docker`,
+	}})
+	if _, err := requireUpRuntime(dir); err == nil || !strings.Contains(err.Error(), "container system start") || !strings.Contains(err.Error(), "--runtime docker") {
+		t.Fatalf("failed preflight should fail closed without fallback, got %v", err)
+	}
+
+	// Running Apple pod refuses switching to Docker until claw down.
+	setApplePreflight(t, []engine.Check{{Name: "apple", OK: true}})
+	journalPod(t, dir, engine.Apple)
+	setRuntimeFlag(t, "docker")
+	if _, err := requireUpRuntime(dir); err == nil || !strings.Contains(err.Error(), "claw down") {
+		t.Fatalf("switching an active apple pod to docker: got %v", err)
+	}
+}
+
+func TestAppleDefaultRefusesActiveLegacyDockerPod(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, engine.ComposeArtifactName), []byte("services: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sel, err := engine.Select("", "", engine.Host{OS: "darwin", Arch: "arm64"})
+	if err != nil || sel.Kind != engine.Apple {
+		t.Fatalf("expected apple silicon default, got %+v, %v", sel, err)
+	}
+	_, err = engine.ResolveUp(dir, sel, func(kind engine.Kind) (bool, error) {
+		return kind == engine.Docker, nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "claw down --runtime docker") {
+		t.Fatalf("expected legacy docker pod refusal, got %v", err)
 	}
 }
 

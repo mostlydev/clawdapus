@@ -40,7 +40,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&runtimeFlag, "runtime", "", "Container runtime: auto, docker or apple (default: $"+engine.EnvVar+", then auto)")
 }
 
-func currentHost() engine.Host {
+var currentHost = func() engine.Host {
 	return engine.Host{OS: runtime.GOOS, Arch: runtime.GOARCH}
 }
 
@@ -88,7 +88,7 @@ func requireImplemented(kind engine.Kind) error {
 	return nil
 }
 
-func applePreflight(ctx context.Context) []engine.Check {
+var applePreflight = func(ctx context.Context) []engine.Check {
 	host := engine.AppleHost{Host: currentHost()}
 	if host.OS == "darwin" {
 		if out, err := exec.CommandContext(ctx, "sw_vers", "-productVersion").Output(); err == nil {

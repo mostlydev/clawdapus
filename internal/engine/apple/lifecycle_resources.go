@@ -10,8 +10,22 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/mostlydev/clawdapus/internal/engine"
+)
+
+const (
+	defaultAppleStopSeconds = 10
+	// Cap graceful stop waits on Apple so driver defaults meant for Docker
+	// scheduled turns (e.g. OpenClaw's 335s) do not stall `claw down` or block
+	// Apple's container daemon when a guest ignores SIGTERM or is wedged.
+	maxAppleStopSeconds = 30
+)
+
+var (
+	appleStopBuffer         = 15 * time.Second
+	appleCleanupStepTimeout = 15 * time.Second
 )
 
 type appleNetwork struct {
@@ -105,7 +119,7 @@ func loadPodState(ref engine.PodRef) (*engine.State, error) {
 		return nil, err
 	}
 	if state == nil {
-		return nil, fmt.Errorf("no Apple pod journal; run 'claw up --runtime apple -d' first")
+		return nil, fmt.Errorf("no Apple pod journal; run 'claw up -d' first")
 	}
 	if err := checkPodState(dir, *state); err != nil {
 		return nil, err
@@ -205,36 +219,92 @@ func (r PodRuntime) removeOwnedContainer(ctx context.Context, state engine.State
 	}
 	// Always recheck the stable name before stopping. A failed stop is not
 	// proof of a stopped container, so inspect again before escalating.
-	fresh, err := r.inspect(ctx, id)
-	if err != nil || !sameContainerOwnership(fresh, item, state) {
+	inspectCtx, cancelInspect := context.WithTimeout(ctx, appleCleanupStepTimeout)
+	fresh, err := r.inspect(inspectCtx, id)
+	cancelInspect()
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			return appleUnresponsiveContainerError(id, "inspect", err)
+		}
 		return fmt.Errorf("could not verify ownership of Apple container %q before removal", id)
 	}
+	if !sameContainerOwnership(fresh, item, state) {
+		return fmt.Errorf("could not verify ownership of Apple container %q before removal", id)
+	}
+	forceDeleted := false
 	if fresh.Status.State == "running" || fresh.Status.State == "stopping" {
-
-		delay := fresh.Configuration.Labels[stopTimeLabel]
-		if seconds, err := strconv.ParseUint(delay, 10, 32); err != nil || seconds > 86400 {
-			delay = "10"
-		}
-		_, err := r.checked(ctx, PodCommand{Args: []string{"stop", "--time", delay, id}, Streams: streams})
-		if err != nil {
-			fresh, checkErr := r.inspect(ctx, id)
-			if checkErr != nil || !sameContainerOwnership(fresh, item, state) {
-				return errors.Join(err, fmt.Errorf("could not verify Apple container %q before kill", id))
+		stopSeconds := appleStopSeconds(fresh.Configuration.Labels[stopTimeLabel])
+		delay := strconv.FormatUint(stopSeconds, 10)
+		stopTimeout := time.Duration(stopSeconds)*time.Second + appleStopBuffer
+		stopCtx, cancelStop := context.WithTimeout(ctx, stopTimeout)
+		_, stopErr := r.checked(stopCtx, PodCommand{Args: []string{"stop", "--time", delay, id}, Streams: streams})
+		cancelStop()
+		if stopErr != nil {
+			recheckCtx, cancelRecheck := context.WithTimeout(ctx, appleCleanupStepTimeout)
+			fresh, checkErr := r.inspect(recheckCtx, id)
+			cancelRecheck()
+			if checkErr != nil {
+				if errors.Is(checkErr, context.DeadlineExceeded) && ctx.Err() == nil {
+					return appleUnresponsiveContainerError(id, fmt.Sprintf("stop (%ds) and follow-up inspect", stopSeconds), stopErr)
+				}
+				return errors.Join(stopErr, fmt.Errorf("could not verify Apple container %q before kill", id))
+			}
+			if !sameContainerOwnership(fresh, item, state) {
+				return errors.Join(stopErr, fmt.Errorf("could not verify Apple container %q before kill", id))
 			}
 			if fresh.Status.State == "running" || fresh.Status.State == "stopping" {
-				if _, killErr := r.checked(ctx, PodCommand{Args: []string{"kill", "--signal", "KILL", id}, Streams: streams}); killErr != nil {
-					return errors.Join(err, killErr)
+				killCtx, cancelKill := context.WithTimeout(ctx, appleCleanupStepTimeout)
+				_, killErr := r.checked(killCtx, PodCommand{Args: []string{"kill", "--signal", "KILL", id}, Streams: streams})
+				cancelKill()
+				if killErr != nil {
+					preForceCtx, cancelPreForce := context.WithTimeout(ctx, appleCleanupStepTimeout)
+					fresh, preForceErr := r.inspect(preForceCtx, id)
+					cancelPreForce()
+					if preForceErr != nil {
+						if errors.Is(preForceErr, context.DeadlineExceeded) && ctx.Err() == nil {
+							return appleUnresponsiveContainerError(id, fmt.Sprintf("stop (%ds), kill, and follow-up inspect", stopSeconds), errors.Join(stopErr, killErr, preForceErr))
+						}
+						return errors.Join(stopErr, killErr, fmt.Errorf("could not verify Apple container %q before force-delete", id))
+					}
+					if !sameContainerOwnership(fresh, item, state) {
+						return errors.Join(stopErr, killErr, fmt.Errorf("refusing to force-delete Apple container %q: ownership changed after kill", id))
+					}
+					if fresh.Status.State == "running" || fresh.Status.State == "stopping" {
+						forceCtx, cancelForce := context.WithTimeout(ctx, appleCleanupStepTimeout)
+						_, forceErr := r.checked(forceCtx, PodCommand{Args: []string{"delete", "--force", id}, Streams: streams})
+						cancelForce()
+						if forceErr != nil {
+							if (errors.Is(stopErr, context.DeadlineExceeded) || errors.Is(killErr, context.DeadlineExceeded) || errors.Is(forceErr, context.DeadlineExceeded)) && ctx.Err() == nil {
+								return appleUnresponsiveContainerError(id, fmt.Sprintf("stop (%ds), kill, and force-delete", stopSeconds), errors.Join(stopErr, killErr, forceErr))
+							}
+							return errors.Join(stopErr, killErr, forceErr)
+						}
+						forceDeleted = true
+					}
 				}
 			}
 		}
 	}
-	if _, err := r.checked(ctx, PodCommand{Args: []string{"delete", id}, Streams: streams}); err != nil {
-		return err
+	if !forceDeleted {
+		delCtx, cancelDel := context.WithTimeout(ctx, appleCleanupStepTimeout)
+		_, err := r.checked(delCtx, PodCommand{Args: []string{"delete", id}, Streams: streams})
+		cancelDel()
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+				return appleUnresponsiveContainerError(id, "delete", err)
+			}
+			return err
+		}
 	}
 	// A failed inspect alone cannot distinguish "not found" from a dead
 	// service. A successful inventory that no longer contains the ID can.
-	items, err := r.list(ctx)
+	listCtx, cancelList := context.WithTimeout(ctx, appleCleanupStepTimeout)
+	items, err := r.list(listCtx)
+	cancelList()
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			return appleUnresponsiveContainerError(id, "list verification", err)
+		}
 		return fmt.Errorf("verify Apple container %q removal: %w", id, err)
 	}
 	for _, item := range items {
@@ -243,6 +313,26 @@ func (r PodRuntime) removeOwnedContainer(ctx context.Context, state engine.State
 		}
 	}
 	return nil
+}
+
+func appleStopSeconds(raw string) uint64 {
+	seconds, err := strconv.ParseUint(raw, 10, 32)
+	if err != nil || seconds > 86400 {
+		return defaultAppleStopSeconds
+	}
+	if seconds > maxAppleStopSeconds {
+		return maxAppleStopSeconds
+	}
+	return seconds
+}
+
+func appleUnresponsiveContainerError(id, phase string, cause error) error {
+	return fmt.Errorf(
+		"Apple container %q did not respond during %s (%w); the guest VM may be wedged. "+
+			"Retry with 'container delete --force %s', or stop the stuck container-runtime-linux process for %s "+
+			"(or restart Apple's container service with 'container system stop && container system start') before re-running 'claw down'",
+		id, phase, cause, id, id,
+	)
 }
 
 func removeArtifact(path string) error {
