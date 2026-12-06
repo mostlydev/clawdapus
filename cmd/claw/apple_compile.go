@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -182,6 +183,9 @@ func applyAppleCompiledPod(ctx context.Context, state engine.State, lock *engine
 			}
 		}
 	}
+	if err := prepareAppleOpenClawStatePermissions(compiled, results, resolved); err != nil {
+		return false, err
+	}
 	plan, err := apple.PlanPod(compiled, apple.PlanOptions{State: state, Environment: runtimeEnv, TrustedFiles: trusted, Dependencies: deps, DriverTypes: driverTypes, AllowImplicitProxyVM: allowVM})
 	if err != nil {
 		return false, err
@@ -219,4 +223,59 @@ func applyAppleCompiledPod(ctx context.Context, state engine.State, lock *engine
 		return true, err
 	}
 	return journal != nil && journal.Pending != nil, err
+}
+
+// prepareAppleOpenClawStatePermissions sets mode 0700 on OpenClaw's durable
+// /root/.openclaw/state host directories for Apple pods running as root.
+// Apple virtiofs rejects chmod on a bind-mount root with EPERM while allowing
+// chmod on child files; OpenClaw's applyPrivateModeSync tolerates that EPERM
+// only when the mounted state directory already has restrictive 0700 mode.
+// Docker pods are unaffected because openclaw Materialize keeps 0777.
+func prepareAppleOpenClawStatePermissions(compiled *pod.CompiledPod, results map[string]*driver.MaterializeResult, resolved map[string]*driver.ResolvedClaw) error {
+	if compiled == nil {
+		return nil
+	}
+	userByBase := map[string]string{}
+	for _, svc := range compiled.Services {
+		if _, exists := userByBase[svc.BaseName]; !exists {
+			userByBase[svc.BaseName] = strings.TrimSpace(svc.User)
+		}
+	}
+	for service, result := range results {
+		rc := resolved[service]
+		if rc == nil || rc.ClawType != "openclaw" || result == nil {
+			continue
+		}
+		if !isAppleDefaultRootUser(userByBase[service]) {
+			continue
+		}
+		for _, mount := range result.Mounts {
+			if mount.ContainerPath != "/root/.openclaw/state" {
+				continue
+			}
+			if mount.HostPath != "" {
+				if err := os.Chmod(mount.HostPath, 0o700); err != nil {
+					return fmt.Errorf("service %q: set Apple OpenClaw state permissions: %w", service, err)
+				}
+			}
+			for _, hostPath := range mount.HostPathByService {
+				if hostPath == "" {
+					continue
+				}
+				if err := os.Chmod(hostPath, 0o700); err != nil {
+					return fmt.Errorf("service %q: set Apple OpenClaw state permissions: %w", service, err)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func isAppleDefaultRootUser(user string) bool {
+	switch strings.TrimSpace(user) {
+	case "", "root", "0", "0:0", "root:root":
+		return true
+	default:
+		return false
+	}
 }

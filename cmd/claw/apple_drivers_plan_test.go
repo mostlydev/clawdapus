@@ -157,3 +157,50 @@ services:
 		})
 	}
 }
+
+func TestPrepareAppleOpenClawStatePermissions(t *testing.T) {
+	dir := t.TempDir()
+	rootState := filepath.Join(dir, "root-state")
+	nonRootState := filepath.Join(dir, "nonroot-state")
+	for _, p := range []string{rootState, nonRootState} {
+		if err := os.MkdirAll(p, 0o777); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, 0o777); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	compiled := &pod.CompiledPod{
+		Services: []pod.CompiledService{
+			{Name: "assistant", BaseName: "assistant", User: ""},
+			{Name: "nonroot", BaseName: "nonroot", User: "1000:1000"},
+		},
+	}
+	results := map[string]*driver.MaterializeResult{
+		"assistant": {Mounts: []driver.Mount{{HostPath: rootState, ContainerPath: "/root/.openclaw/state"}}},
+		"nonroot":   {Mounts: []driver.Mount{{HostPath: nonRootState, ContainerPath: "/root/.openclaw/state"}}},
+	}
+	resolved := map[string]*driver.ResolvedClaw{
+		"assistant": {ClawType: "openclaw"},
+		"nonroot":   {ClawType: "openclaw"},
+	}
+
+	if err := prepareAppleOpenClawStatePermissions(compiled, results, resolved); err != nil {
+		t.Fatalf("prepareAppleOpenClawStatePermissions: %v", err)
+	}
+	rootInfo, err := os.Stat(rootState)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rootInfo.Mode().Perm(); got != 0o700 {
+		t.Fatalf("root openclaw state perm = %#o, want 0700", got)
+	}
+	nonRootInfo, err := os.Stat(nonRootState)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := nonRootInfo.Mode().Perm(); got != 0o777 {
+		t.Fatalf("non-root openclaw state perm = %#o, want 0777", got)
+	}
+}

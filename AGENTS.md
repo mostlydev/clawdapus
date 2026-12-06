@@ -238,9 +238,10 @@ Do not assume older docs mentioning only a subset are current.
 Current test layers:
 
 - Unit: `go test ./...`
-- Vet: `go vet ./...`
+- Vet: `go vet ./...` and `go vet -tags spike ./...`
 - Integration-tagged tests: `go test -tags integration ./...`
-- Live/Docker spike tests: `go test -tags spike -run TestSpikeRollCall ./cmd/claw/...` or `go test -tags spike -run TestSpikeComposeUp ./cmd/claw/...`
+- Live/Docker spike tests: `go test -tags spike -run TestSpikeRollCall ./cmd/claw/...` or `go test -tags spike -run TestSpikeComposeUp ./cmd/claw/...` (pinned to Docker via `cmd/claw/spike_runtime_test.go` even on Apple Silicon Macs)
+- Live/Apple spike tests (Apple Silicon Macs with `container` running): `go test -tags spike -run 'TestSpikeApple' ./internal/engine/apple/... ./cmd/claw/...`
 
 Build tags currently present in the repo:
 
