@@ -257,16 +257,30 @@ func (r PodRuntime) removeOwnedContainer(ctx context.Context, state engine.State
 				_, killErr := r.checked(killCtx, PodCommand{Args: []string{"kill", "--signal", "KILL", id}, Streams: streams})
 				cancelKill()
 				if killErr != nil {
-					forceCtx, cancelForce := context.WithTimeout(ctx, appleCleanupStepTimeout)
-					_, forceErr := r.checked(forceCtx, PodCommand{Args: []string{"delete", "--force", id}, Streams: streams})
-					cancelForce()
-					if forceErr != nil {
-						if (errors.Is(stopErr, context.DeadlineExceeded) || errors.Is(killErr, context.DeadlineExceeded) || errors.Is(forceErr, context.DeadlineExceeded)) && ctx.Err() == nil {
-							return appleUnresponsiveContainerError(id, fmt.Sprintf("stop (%ds), kill, and force-delete", stopSeconds), errors.Join(stopErr, killErr, forceErr))
+					preForceCtx, cancelPreForce := context.WithTimeout(ctx, appleCleanupStepTimeout)
+					fresh, preForceErr := r.inspect(preForceCtx, id)
+					cancelPreForce()
+					if preForceErr != nil {
+						if errors.Is(preForceErr, context.DeadlineExceeded) && ctx.Err() == nil {
+							return appleUnresponsiveContainerError(id, fmt.Sprintf("stop (%ds), kill, and follow-up inspect", stopSeconds), errors.Join(stopErr, killErr, preForceErr))
 						}
-						return errors.Join(stopErr, killErr, forceErr)
+						return errors.Join(stopErr, killErr, fmt.Errorf("could not verify Apple container %q before force-delete", id))
 					}
-					forceDeleted = true
+					if !sameContainerOwnership(fresh, item, state) {
+						return errors.Join(stopErr, killErr, fmt.Errorf("refusing to force-delete Apple container %q: ownership changed after kill", id))
+					}
+					if fresh.Status.State == "running" || fresh.Status.State == "stopping" {
+						forceCtx, cancelForce := context.WithTimeout(ctx, appleCleanupStepTimeout)
+						_, forceErr := r.checked(forceCtx, PodCommand{Args: []string{"delete", "--force", id}, Streams: streams})
+						cancelForce()
+						if forceErr != nil {
+							if (errors.Is(stopErr, context.DeadlineExceeded) || errors.Is(killErr, context.DeadlineExceeded) || errors.Is(forceErr, context.DeadlineExceeded)) && ctx.Err() == nil {
+								return appleUnresponsiveContainerError(id, fmt.Sprintf("stop (%ds), kill, and force-delete", stopSeconds), errors.Join(stopErr, killErr, forceErr))
+							}
+							return errors.Join(stopErr, killErr, forceErr)
+						}
+						forceDeleted = true
+					}
 				}
 			}
 		}
