@@ -155,6 +155,12 @@ services:
 			if len(plan.Services) != 2 {
 				t.Fatalf("PlanPod(%s) services = %d, want 2 (cllama + assistant)", tc.clawType, len(plan.Services))
 			}
+			wantMem := map[string]string{"openclaw": "4G", "hermes": "2G", "nanobot": "2G", "picoclaw": ""}[tc.clawType]
+			for _, svc := range plan.Services {
+				if svc.Name == "assistant" && svc.Memory != wantMem {
+					t.Fatalf("PlanPod(%s) assistant Memory = %q, want %q", tc.clawType, svc.Memory, wantMem)
+				}
+			}
 		})
 	}
 }

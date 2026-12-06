@@ -174,3 +174,83 @@ services:
 		})
 	}
 }
+
+func TestPodPlanMemoryDefaultsAndOverrides(t *testing.T) {
+	base := `
+x-claw:
+  pod: mem-fixture
+services:
+  app:
+    image: fake:app
+`
+	hasMemoryArg := func(args []string, want string) bool {
+		for i := 0; i+1 < len(args); i++ {
+			if args[i] == "--memory" {
+				return args[i+1] == want
+			}
+		}
+		return want == ""
+	}
+
+	for _, tc := range []struct {
+		name       string
+		yml        string
+		driverType string
+		wantMemory string
+	}{
+		{"openclaw-default", base, "openclaw", "4G"},
+		{"hermes-default", base, "hermes", "2G"},
+		{"nanobot-default", base, "nanobot", "2G"},
+		{"picoclaw-default", base, "picoclaw", ""},
+		{"plain-service-default", base, "", ""},
+		{"mem-limit-overrides-driver", base + "    mem_limit: 2048m\n", "openclaw", "2G"},
+		{"mem-limit-fractional-gib", base + "    mem_limit: 1.5g\n", "", "1536M"},
+		{"mem-limit-bytes", base + "    mem_limit: 2147483648\n", "", "2G"},
+		{"deploy-limit-overrides-driver", base + "    deploy:\n      resources:\n        limits:\n          memory: 3g\n", "openclaw", "3G"},
+		{"matching-mem-limit-and-deploy", base + "    mem_limit: 2g\n    deploy:\n      resources:\n        limits:\n          memory: 2048m\n", "openclaw", "2G"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan, _, err := testPlan(t, tc.yml, PlanOptions{DriverTypes: map[string]string{"app": tc.driverType}})
+			if err != nil {
+				t.Fatalf("PlanPod failed: %v", err)
+			}
+			svc := plan.Services[0]
+			if svc.Memory != tc.wantMemory {
+				t.Fatalf("Memory = %q, want %q", svc.Memory, tc.wantMemory)
+			}
+			if !hasMemoryArg(svc.args, tc.wantMemory) {
+				t.Fatalf("args %v missing expected --memory %q", svc.args, tc.wantMemory)
+			}
+			rawJSON, err := json.Marshal(plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantMemory != "" && !strings.Contains(string(rawJSON), `"memory":"`+tc.wantMemory+`"`) {
+				t.Fatalf("plan JSON missing memory %q: %s", tc.wantMemory, rawJSON)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name   string
+		yml    string
+		reason string
+	}{
+		{"conflicting-limits", base + "    mem_limit: 2g\n    deploy:\n      resources:\n        limits:\n          memory: 3g\n", "conflicting"},
+		{"unsupported-deploy-replicas", base + "    deploy:\n      replicas: 2\n", "deploy.replicas"},
+		{"unsupported-deploy-reservations", base + "    deploy:\n      resources:\n        reservations:\n          memory: 1g\n", "deploy.resources.reservations"},
+		{"unsupported-deploy-cpus", base + "    deploy:\n      resources:\n        limits:\n          cpus: '2.0'\n", "deploy.resources.limits.cpus"},
+		{"zero-memory", base + "    mem_limit: 0\n", "positive"},
+		{"negative-memory", base + "    mem_limit: -1g\n", "invalid"},
+		{"sub-mib-memory", base + "    mem_limit: 512k\n", "at least 1 MiB"},
+		{"interpolated-memory", base + "    mem_limit: '${MEM_LIMIT}'\n", "literal memory size"},
+		{"unknown-unit", base + "    mem_limit: 2z\n", "unsupported memory unit"},
+	} {
+		t.Run("reject-"+tc.name, func(t *testing.T) {
+			_, _, err := testPlan(t, tc.yml, PlanOptions{})
+			if err == nil || !strings.Contains(err.Error(), tc.reason) {
+				t.Fatalf("expected error containing %q, got %v", tc.reason, err)
+			}
+		})
+	}
+}
