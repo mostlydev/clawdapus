@@ -275,10 +275,11 @@ func commandWords(raw any) ([]string, error) {
 		return nil, fmt.Errorf("invalid command syntax")
 	}
 	for i, word := range words {
-		if strings.Contains(strings.ReplaceAll(word, "$$", ""), "$") || strings.ContainsRune(word, 0) {
+		unescaped, err := unescapeComposeLiteral(word)
+		if err != nil {
 			return nil, fmt.Errorf("use environment variables and escape guest dollars as $$")
 		}
-		words[i] = strings.ReplaceAll(word, "$$", "$")
+		words[i] = unescaped
 	}
 	return words, nil
 }

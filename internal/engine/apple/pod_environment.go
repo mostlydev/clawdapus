@@ -14,6 +14,36 @@ func envNameStart(c byte) bool {
 	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
+// unescapeComposeLiteral validates that word contains no unescaped Compose
+// variable references ($VAR or ${...}) and unescapes Compose's $$ -> $.
+// Non-variable shell syntax such as $(...), $?, and $1 is Compose-literal and
+// preserved unchanged.
+func unescapeComposeLiteral(word string) (string, error) {
+	if strings.ContainsRune(word, 0) {
+		return "", fmt.Errorf("contains NUL")
+	}
+	var out strings.Builder
+	out.Grow(len(word))
+	for i := 0; i < len(word); {
+		if word[i] != '$' {
+			out.WriteByte(word[i])
+			i++
+			continue
+		}
+		if i+1 < len(word) && word[i+1] == '$' {
+			out.WriteByte('$')
+			i += 2
+			continue
+		}
+		if i+1 < len(word) && (word[i+1] == '{' || envNameStart(word[i+1])) {
+			return "", fmt.Errorf("unescaped variable reference")
+		}
+		out.WriteByte('$')
+		i++
+	}
+	return out.String(), nil
+}
+
 func expandPodEnv(input string, env map[string]string) (string, error) {
 	var out strings.Builder
 	for input != "" {

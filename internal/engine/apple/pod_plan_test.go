@@ -111,3 +111,66 @@ func TestValidateNestedAppleMount(t *testing.T) {
 		t.Fatal("accepted a shadow mount over hosts")
 	}
 }
+
+func TestParseReadinessAcceptsComposeSafeShellSyntaxAndRejectsInterpolation(t *testing.T) {
+	openclawProbe := `response="$(curl -fsS --max-time 2 http://localhost:18789/readyz 2>/dev/null)" || exec openclaw health --json >/dev/null 2>&1; printf '%s' "$$response" | jq -e 'has("ready")' >/dev/null 2>&1 || exec openclaw health --json >/dev/null 2>&1; printf '%s' "$$response" | jq -e '.ready == true' >/dev/null 2>&1`
+	yml := `
+x-claw:
+  pod: openclaw-probe
+services:
+  assistant:
+    image: fake:openclaw
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - ` + "'" + strings.ReplaceAll(openclawProbe, "'", "''") + "'" + `
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+`
+	plan, _, err := testPlan(t, yml, PlanOptions{})
+	if err != nil {
+		t.Fatalf("PlanPod rejected OpenClaw healthcheck: %v", err)
+	}
+	cfg, err := parseReadiness(plan.Services[0])
+	if err != nil {
+		t.Fatalf("parseReadiness failed: %v", err)
+	}
+	wantScript := strings.ReplaceAll(openclawProbe, "$$", "$")
+	wantCmd := []string{"/bin/sh", "-c", wantScript}
+	if !reflect.DeepEqual(cfg.command, wantCmd) {
+		t.Fatalf("command = %#v\nwant      %#v", cfg.command, wantCmd)
+	}
+
+	// Non-variable shell dollars ($?, $1, $(...)) are Compose-safe; $VAR and ${VAR} must fail.
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  string
+		ok    bool
+	}{
+		{"subshell", `echo "$(date)"`, `echo "$(date)"`, true},
+		{"exit-status", `test $? -eq 0`, `test $? -eq 0`, true},
+		{"positional", `awk '{print $1}'`, `awk '{print $1}'`, true},
+		{"escaped-var", `echo "$$PORT"`, `echo "$PORT"`, true},
+		{"escaped-then-literal-end", `echo "$$$"`, `echo "$$"`, true},
+		{"unescaped-var", `echo "$PORT"`, "", false},
+		{"unescaped-brace", `echo "${PORT}"`, "", false},
+		{"escaped-plus-unescaped-var", `echo "$$$PORT"`, "", false},
+		{"nul-byte", "echo \x00", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := unescapeComposeLiteral(tc.input)
+			if tc.ok {
+				if err != nil || got != tc.want {
+					t.Fatalf("got (%q, %v), want (%q, nil)", got, err, tc.want)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("expected error for %q, got %q", tc.input, got)
+			}
+		})
+	}
+}
