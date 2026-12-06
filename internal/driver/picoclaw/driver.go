@@ -105,14 +105,23 @@ func (d *Driver) Materialize(rc *driver.ResolvedClaw, opts driver.MaterializeOpt
 	if err := os.MkdirAll(homeDir, 0o777); err != nil {
 		return nil, fmt.Errorf("picoclaw driver: create picoclaw home dir: %w", err)
 	}
+	if err := os.Chmod(homeDir, 0o777); err != nil {
+		return nil, fmt.Errorf("picoclaw driver: chmod picoclaw home dir: %w", err)
+	}
 	configPath := filepath.Join(homeDir, "config.json")
 	if err := os.WriteFile(configPath, configData, 0o644); err != nil {
 		return nil, fmt.Errorf("picoclaw driver: write config.json: %w", err)
+	}
+	if err := os.Chmod(configPath, 0o644); err != nil {
+		return nil, fmt.Errorf("picoclaw driver: chmod config.json: %w", err)
 	}
 
 	workspaceDir := filepath.Join(homeDir, "workspace")
 	if err := os.MkdirAll(workspaceDir, 0o777); err != nil {
 		return nil, fmt.Errorf("picoclaw driver: create workspace dir: %w", err)
+	}
+	if err := os.Chmod(workspaceDir, 0o777); err != nil {
+		return nil, fmt.Errorf("picoclaw driver: chmod workspace dir: %w", err)
 	}
 
 	agentContent, err := os.ReadFile(rc.AgentHostPath)
@@ -129,11 +138,17 @@ func (d *Driver) Materialize(rc *driver.ResolvedClaw, opts driver.MaterializeOpt
 	if err := os.WriteFile(seedPath, []byte(seededAgents), 0o644); err != nil {
 		return nil, fmt.Errorf("picoclaw driver: write seeded AGENTS.md: %w", err)
 	}
+	if err := os.Chmod(seedPath, 0o644); err != nil {
+		return nil, fmt.Errorf("picoclaw driver: chmod seeded AGENTS.md: %w", err)
+	}
 
 	if nativeInvocations := nativeCronInvocations(rc.Invocations); len(nativeInvocations) > 0 {
 		cronPath := filepath.Join(workspaceDir, "cron", "jobs.json")
 		if err := os.MkdirAll(filepath.Dir(cronPath), 0o777); err != nil {
 			return nil, fmt.Errorf("picoclaw driver: create cron dir: %w", err)
+		}
+		if err := os.Chmod(filepath.Dir(cronPath), 0o777); err != nil {
+			return nil, fmt.Errorf("picoclaw driver: chmod cron dir: %w", err)
 		}
 		cronJSON, err := generateCronJobsJSON(nativeInvocations)
 		if err != nil {
@@ -141,6 +156,9 @@ func (d *Driver) Materialize(rc *driver.ResolvedClaw, opts driver.MaterializeOpt
 		}
 		if err := os.WriteFile(cronPath, cronJSON, 0o644); err != nil {
 			return nil, fmt.Errorf("picoclaw driver: write cron jobs: %w", err)
+		}
+		if err := os.Chmod(cronPath, 0o644); err != nil {
+			return nil, fmt.Errorf("picoclaw driver: chmod cron jobs: %w", err)
 		}
 	}
 

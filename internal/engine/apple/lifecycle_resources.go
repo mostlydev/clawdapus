@@ -105,7 +105,7 @@ func loadPodState(ref engine.PodRef) (*engine.State, error) {
 		return nil, err
 	}
 	if state == nil {
-		return nil, fmt.Errorf("no Apple pod journal; run 'claw up --runtime apple -d' first")
+		return nil, fmt.Errorf("no Apple pod journal; run 'claw up -d' first")
 	}
 	if err := checkPodState(dir, *state); err != nil {
 		return nil, err

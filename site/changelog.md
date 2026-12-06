@@ -29,11 +29,10 @@ outline: deep
 
 ## Unreleased
 
-- `claw up --runtime apple -d` runs supported pods on Apple Silicon Macs. It writes a secret-free pod plan and monitors pod-declared restart and health policies. Docker remains the default with its built-in policies. Apple supports `ps`, `logs`, `health`, and `down`, but not `claw compose`, claw-api, or per-run pods.
-
-- `claw` can be told which container runtime to use with `--runtime auto|docker|apple` or `CLAW_RUNTIME`. The default is still Docker on every host. `apple` (Apple's `container` runtime on Apple Silicon Macs) is checked by `claw doctor --runtime apple` and is opt-in.
-- `claw up` records the runtime a pod was brought up on in `.claw-pod-state.json` beside `claw-pod.yml`, and `claw down` removes it. `claw ps`, `claw logs`, `claw health`, `claw compose` and `claw down` follow that record and refuse a `--runtime` that names a different one. Add the file to your ignore list alongside `compose.generated.yml`.
-- `claw pull`, `claw build` and `claw inspect` work on the `apple` runtime's image store when `--runtime apple` or `CLAW_RUNTIME=apple` is given: pinned infra and service images, runner bases with their versioned tags, Clawfile and pod `build:` images. Images are `linux/arm64` only; one without an arm64 variant is refused.
+- **Apple containers default on Apple Silicon Macs** — `claw` selects the runtime via `--runtime auto|docker|apple`, then `CLAW_RUNTIME`, then the host default: Apple's `container` runtime on Apple Silicon Macs (`darwin/arm64`, macOS 26+) and Docker Compose everywhere else. There is no silent fallback; pass `--runtime docker` or set `CLAW_RUNTIME=docker` to use Docker on Apple Silicon.
+- `claw pull`, `claw build`, and `claw inspect` operate on the Apple `linux/arm64` image store (refusing non-arm64 images and Dockerfiles over 16,000 bytes, and skipping Docker-socket-only `clawdash`/`claw-api` on `claw pull`).
+- `claw up -d` on Apple compiles a secret-free `pod.generated.json`, monitors pod-declared restart and health policies with a thin per-pod watcher (exact VM boot-log `on-failure`, in-place consumer `/etc/hosts` updates on producer IP changes, `monitor-stopped` detection), and supports `claw ps`, `claw logs`, `claw health`, and `claw down`. Features requiring Docker (`claw compose`, `claw up --fix`, `claw-api`, schedules, `claw runs`, stdio MCP sidecars, model-family resolution) fail closed with guidance to pass `--runtime docker`.
+- `claw up` records the active runtime in `.claw-pod-state.json` beside `claw-pod.yml`, and `claw down` removes it. Lifecycle commands follow the journal, refuse conflicting overrides, and guard against taking over active legacy Docker pods. Add `.claw-pod-state.json`, `pod.generated.json`, and `.claw-apple/` to your ignore list alongside `compose.generated.yml`.
 
 ## v0.37.0 <Badge type="tip" text="Latest" /> {#v0-37-0}
 

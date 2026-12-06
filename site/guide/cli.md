@@ -320,7 +320,7 @@ Surface:   volume://shared-research read-write
 
 ## claw doctor
 
-Check that the selected container runtime is usable. For Docker, the default, that is the Docker CLI, buildx, and the compose plugin.
+Check that the selected container runtime is usable. On Apple Silicon Macs (`darwin/arm64`), the default runtime is Apple's `container` runtime; on Linux, Windows, and Intel Macs, the default is Docker (CLI, buildx, and Compose plugin).
 
 ```bash
 claw doctor
@@ -328,19 +328,33 @@ claw doctor
 
 Run this after installing to verify your environment is ready.
 
-The runtime is chosen by `--runtime auto|docker|apple`, then `CLAW_RUNTIME`, then the host default, which is Docker on every host. `claw doctor --runtime apple` checks an Apple Silicon Mac for Apple's `container` runtime: the macOS version, the `container` CLI, and whether its service is running. It starts nothing and never tries another runtime. Apple is opt-in in this version. If the service is stopped, run `container system start` before retrying, or choose `--runtime docker`.
+The runtime is chosen by `--runtime auto|docker|apple`, then `CLAW_RUNTIME`, then the host default (`apple` on Apple Silicon Macs, `docker` everywhere else). `claw doctor` on Apple Silicon (or `claw doctor --runtime apple`) checks the macOS version (26+), the `container` CLI, whether its service is running, and whether any active Apple pod monitor is healthy. It starts nothing and never silently falls back to another runtime. If the service is stopped, run `container system start` before retrying, or explicitly override with `--runtime docker` (or `CLAW_RUNTIME=docker`).
 
-`claw pull`, `claw build` and `claw inspect` work on the `apple` runtime's own image store when it is selected, for example `claw build --runtime apple`. Every image is pulled and built as `linux/arm64`; an image published without an arm64 variant is refused, never emulated. A Dockerfile larger than 16,000 bytes is refused before the build starts, because Apple's builder fails on larger ones. For a pod that is up, these commands use the runtime the pod runs on.
+`claw pull`, `claw build` and `claw inspect` work on the selected runtime's own image store. On `apple`, every image is pulled and built as native `linux/arm64`; an image published without an arm64 variant is refused, never emulated. A Dockerfile larger than 16,000 bytes is refused before the build starts, because Apple's builder fails on larger ones. `claw pull` on Apple skips Docker-socket-only infra images (`clawdash`, `claw-api`). For a pod that is up, these commands automatically follow the runtime the pod runs on.
 
-`claw up` records the runtime a pod was brought up on in `.claw-pod-state.json` beside `claw-pod.yml`. Later commands on that pod follow the record and refuse a `--runtime` that names a different one; `claw down` removes it.
+`claw up` records the runtime a pod was brought up on in `.claw-pod-state.json` beside `claw-pod.yml`. Later commands on that pod follow the record and refuse a `--runtime` that names a different one; `claw down` removes it. If a directory still has a pre-journal `compose.generated.yml` with active Docker containers, Apple refuses to take over until you run `claw down --runtime docker`.
 
-Run `claw up --runtime apple -d` after pulling and building the pod's arm64 images. Apple writes `pod.generated.json` instead of a Compose file. `claw ps`, `claw logs`, `claw health`, and `claw down` follow the recorded runtime. Add `pod.generated.json`, `.claw-apple/`, and `.claw-pod-state.json` to your ignore list.
+Run `claw up -d` after pulling and building the pod's arm64 images. Apple writes secret-free `pod.generated.json` instead of `compose.generated.yml`. `claw ps`, `claw logs`, `claw health`, and `claw down` follow the recorded runtime. Add `pod.generated.json`, `.claw-apple/`, and `.claw-pod-state.json` to your ignore list.
 
-- Apple uses one lightweight local monitor for a pod with restart policies or healthchecks. Only dependencies marked `service_healthy` wait for a passing check during startup. In a running pod, a failed healthcheck does not cause a restart. `on-failure` restarts only when the Apple VM boot log confirms a nonzero exit. If the monitor stops, `claw health` reports `monitor-stopped`. After reboot or logout, start the Apple container service and run `claw up -d` again.
-- Apple refuses unsupported Compose fields. `claw compose`, `claw up --fix`, claw-api, schedules, per-run workers, stdio MCP sidecars, and model-family resolution require Docker. Apple skips clawdash. Pull and build missing Apple images explicitly.
-- A custom hostname is supported for compiled dependency edges, not arbitrary network neighbors. Reapplied Apple pods recreate their containers. The monitor can update a producer's address in a running consumer's hosts file without restarting the consumer.
-- If an explicitly published TCP port fails a reachability check, `claw up` fails instead of substituting the VM address. For the built-in default cllama dashboard only, Claw can report a verified bearer-protected VM address. Local Mac processes can reach VM listening ports without publication. Do not treat an Apple pod network as a host or egress isolation boundary.
+- Apple uses one lightweight per-pod monitor (`claw _apple-watch`) when a pod declares restart policies or healthchecks. Only dependencies marked `service_healthy` wait for a passing check during startup. In a running pod, a failed healthcheck does not cause a restart. `on-failure` restarts only when the Apple VM boot log confirms a nonzero exit. If the monitor stops, `claw health` reports `monitor-stopped`. After macOS reboot or logout, restart the Apple container service (`container system start`) and run `claw up -d` again (optional `launchd` reboot survival is tracked separately).
+- Apple refuses unsupported Compose fields. `claw compose`, `claw up --fix`, `claw-api`, schedules, per-run workers (`claw runs`), stdio MCP sidecars, and model-family resolution require `--runtime docker`. Apple skips `clawdash`. Pull and build missing Apple images explicitly.
+- Hostname resolution is compiled for dependency edges (`depends_on`, `cllama`, declared service surfaces/feeds/tools/memory), not arbitrary network neighbors. Reapplied Apple pods recreate their containers. When a restarted producer changes VM IP, the monitor updates running consumers' `/etc/hosts` in place without restarting them.
+- If an explicitly published TCP port fails a reachability check, `claw up` fails instead of substituting the VM address. For the built-in default `cllama` dashboard only, Claw can report a verified bearer-protected VM address. Local Mac processes can reach VM listening ports without publication; do not treat an Apple pod network as a host or egress isolation boundary.
 
+### Runtime compatibility {#runtime-compatibility}
+
+| Capability / Workflow | Apple (`darwin/arm64` default) | Docker (`--runtime docker`, Linux/Windows/Intel default) |
+|---|---|---|
+| `claw doctor`, `pull`, `build`, `inspect` | Native `linux/arm64` store (skips `clawdash`/`claw-api` on `pull`; refuses >16 KB Dockerfiles) | Full Docker/Buildx store |
+| `claw up -d`, `ps`, `logs`, `health`, `down` | Supported (`pod.generated.json` + `.claw-pod-state.json`) | Supported (`compose.generated.yml` + `.claw-pod-state.json`) |
+| Single/multi-agent pods with `cllama` & `claw-wall` (e.g. `examples/quickstart`) | Supported | Supported |
+| Restart policies & pod healthchecks | Thin per-pod monitor (exact boot-log `on-failure`; does not survive macOS reboot/logout) | Native Docker restart policies & `HEALTHCHECK` (survives daemon restart) |
+| `clawdash` fleet dashboard | Skipped automatically (requires Docker socket) | Supported |
+| `claw compose`, `claw up --fix` | Refused — use `--runtime docker` | Supported |
+| `claw-api`, `x-claw.master`, `INVOKE` schedules | Refused — use `--runtime docker` | Supported |
+| `claw runs` per-run workers, stdio MCP sidecars, model-family resolution | Refused — use `--runtime docker` | Supported |
+| Inter-container DNS | Compiled DAG `/etc/hosts` (updated in place on producer restart) | Docker embedded DNS |
+| Host-to-container network boundary | Mac host can reach VM listening ports without `ports:` | Only published `ports:` exposed to host |
 
 **Example output:**
 

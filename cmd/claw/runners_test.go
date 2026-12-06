@@ -38,6 +38,7 @@ func TestResolvePullTargetTreatsYAMLArgumentAsPod(t *testing.T) {
 }
 
 func TestRunPullClawfileRefreshesRunner(t *testing.T) {
+	setRuntimeFlag(t, "docker")
 	dir := t.TempDir()
 	clawfilePath := filepath.Join(dir, "Clawfile")
 	if err := os.WriteFile(clawfilePath, []byte("FROM openclaw:latest\nCLAW_TYPE openclaw\nAGENT AGENTS.md\n"), 0o644); err != nil {
@@ -64,6 +65,7 @@ func TestRunPullClawfileRefreshesRunner(t *testing.T) {
 }
 
 func TestRunPullPodRefreshesUsedRunner(t *testing.T) {
+	setRuntimeFlag(t, "docker")
 	dir := t.TempDir()
 	clawfilePath := filepath.Join(dir, "Clawfile")
 	if err := os.WriteFile(clawfilePath, []byte("FROM openclaw:latest\nCLAW_TYPE openclaw\nAGENT AGENTS.md\n"), 0o644); err != nil {
@@ -99,6 +101,7 @@ services:
 }
 
 func TestRunPullPodSkipsNonRefreshableClawfileDrivers(t *testing.T) {
+	setRuntimeFlag(t, "docker")
 	dir := t.TempDir()
 	openClawfilePath := filepath.Join(dir, "openclaw", "Clawfile")
 	hermesClawfilePath := filepath.Join(dir, "hermes", "Clawfile")
@@ -147,6 +150,7 @@ services:
 }
 
 func TestRunPullNoRunnersSkipsRunnerRefresh(t *testing.T) {
+	setRuntimeFlag(t, "docker")
 	dir := t.TempDir()
 	clawfilePath := filepath.Join(dir, "Clawfile")
 	if err := os.WriteFile(clawfilePath, []byte("FROM openclaw:latest\nCLAW_TYPE openclaw\nAGENT AGENTS.md\n"), 0o644); err != nil {
@@ -168,6 +172,7 @@ func TestRunPullNoRunnersSkipsRunnerRefresh(t *testing.T) {
 }
 
 func TestRunPullPodNoRunnersSkipsRunnerRefresh(t *testing.T) {
+	setRuntimeFlag(t, "docker")
 	dir := t.TempDir()
 	clawfilePath := filepath.Join(dir, "Clawfile")
 	if err := os.WriteFile(clawfilePath, []byte("FROM openclaw:latest\nCLAW_TYPE openclaw\nAGENT AGENTS.md\n"), 0o644); err != nil {
@@ -199,6 +204,7 @@ services:
 }
 
 func TestRunPullNoTargetUsesLocallyTaggedRunners(t *testing.T) {
+	setRuntimeFlag(t, "docker")
 	prevRefresh := refreshRunnerBase
 	prevExists := imageExistsLocally
 	defer func() {

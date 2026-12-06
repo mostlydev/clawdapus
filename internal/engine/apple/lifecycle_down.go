@@ -142,7 +142,11 @@ func removeGenerationDir(dir, id string) error {
 	if err != nil {
 		return err
 	}
-	return os.RemoveAll(path)
+	if err := os.RemoveAll(path); err != nil {
+		return err
+	}
+	_ = os.Remove(filepath.Join(dir, ".claw-apple"))
+	return nil
 }
 
 func writeArtifact(path string, content []byte) error {

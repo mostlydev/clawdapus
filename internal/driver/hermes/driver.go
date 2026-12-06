@@ -109,6 +109,9 @@ func (d *Driver) Materialize(rc *driver.ResolvedClaw, opts driver.MaterializeOpt
 		if err := os.MkdirAll(dir, 0o777); err != nil {
 			return nil, fmt.Errorf("hermes driver: create runtime dir %q: %w", dir, err)
 		}
+		if err := os.Chmod(dir, 0o777); err != nil {
+			return nil, fmt.Errorf("hermes driver: chmod runtime dir %q: %w", dir, err)
+		}
 	}
 	memoryDir, err := shared.PreparePortableMemory(shared.ResolveStateDir(opts.RuntimeDir, opts.StateDir), opts.RuntimeDir)
 	if err != nil {

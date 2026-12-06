@@ -75,30 +75,27 @@ func runPull(podFile string, hasPod bool) error {
 
 func runPullTarget(target pullTarget, opts pullOptions) error {
 	if !target.HasPod {
-		_, release, err := useImageRuntime("")
+		kind, release, err := useImageRuntime("")
 		if err != nil {
 			return err
 		}
 		defer release()
-	}
-	if target.HasClawfile {
-		if opts.NoRunners {
-			fmt.Println("[claw] runner base refresh skipped (--no-runners)")
+		if target.HasClawfile {
+			if opts.NoRunners {
+				fmt.Println("[claw] runner base refresh skipped (--no-runners)")
+				return nil
+			}
+			name, provider, err := refreshableRunnerDriverForClawfile(target.ClawfilePath)
+			if err != nil {
+				return err
+			}
+			if err := refreshSelectedRunnerDrivers(map[string]driver.RunnerBaseProvider{name: provider}); err != nil {
+				return err
+			}
+			fmt.Println("[claw] pull complete")
 			return nil
 		}
-		name, provider, err := refreshableRunnerDriverForClawfile(target.ClawfilePath)
-		if err != nil {
-			return err
-		}
-		if err := refreshSelectedRunnerDrivers(map[string]driver.RunnerBaseProvider{name: provider}); err != nil {
-			return err
-		}
-		fmt.Println("[claw] pull complete")
-		return nil
-	}
-
-	if !target.HasPod {
-		if err := pullCoreInfraImages(); err != nil {
+		if err := pullCoreInfraImages(kind); err != nil {
 			return err
 		}
 		if !opts.NoRunners {
@@ -119,7 +116,7 @@ func runPullTarget(target pullTarget, opts pullOptions) error {
 	if err != nil {
 		return err
 	}
-	_, release, err := useImageRuntime(podDir)
+	kind, release, err := useImageRuntime(podDir)
 	if err != nil {
 		return err
 	}
@@ -133,6 +130,7 @@ func runPullTarget(target pullTarget, opts pullOptions) error {
 	if err != nil {
 		return err
 	}
+	requiredInfra = filterInfraSpecsForRuntime(requiredInfra, kind)
 	if err := pullInfraImagesFromRegistry(requiredInfra); err != nil {
 		return err
 	}

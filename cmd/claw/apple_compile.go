@@ -102,7 +102,7 @@ func (s *appleCompilerStore) functions(ctx context.Context) podCompilerImages {
 
 func validateAppleUp(p *pod.Pod) error {
 	if !composeUpDetach {
-		return fmt.Errorf("Apple runtime requires detached mode; run 'claw up --runtime apple -d'")
+		return fmt.Errorf("Apple runtime requires detached mode; run 'claw up -d'")
 	}
 	if composeUpFix {
 		return fmt.Errorf("'claw up --fix' is not supported for Apple pods; run 'claw pull --runtime apple' and 'claw build --runtime apple' explicitly")
