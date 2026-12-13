@@ -166,13 +166,15 @@ func (w *appleWatch) advanceProbe(ctx context.Context, svc watchService, s *watc
 				s.health.Detail = "within Apple healthcheck start period"
 			default:
 				s.failed++
+				detail := fmt.Sprintf("Apple healthcheck exited with status %d", result.code)
+				if result.err {
+					detail = "Apple healthcheck did not complete"
+				}
 				if s.failed >= probe.Retries {
 					s.health.Status = "unhealthy"
-					if result.err {
-						s.health.Detail = "Apple healthcheck did not complete"
-					} else {
-						s.health.Detail = fmt.Sprintf("Apple healthcheck exited with status %d", result.code)
-					}
+					s.health.Detail = detail
+				} else {
+					s.health.Detail = fmt.Sprintf("%s (%d/%d failures)", detail, s.failed, probe.Retries)
 				}
 			}
 		default:

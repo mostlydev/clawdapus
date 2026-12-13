@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -102,7 +103,7 @@ func (s *appleCompilerStore) functions(ctx context.Context) podCompilerImages {
 
 func validateAppleUp(p *pod.Pod) error {
 	if !composeUpDetach {
-		return fmt.Errorf("Apple runtime requires detached mode; run 'claw up --runtime apple -d'")
+		return fmt.Errorf("Apple runtime requires detached mode; run 'claw up -d'")
 	}
 	if composeUpFix {
 		return fmt.Errorf("'claw up --fix' is not supported for Apple pods; run 'claw pull --runtime apple' and 'claw build --runtime apple' explicitly")
@@ -182,6 +183,9 @@ func applyAppleCompiledPod(ctx context.Context, state engine.State, lock *engine
 			}
 		}
 	}
+	if err := prepareAppleOpenClawStatePermissions(ctx, compiled, results, resolved, images); err != nil {
+		return false, err
+	}
 	plan, err := apple.PlanPod(compiled, apple.PlanOptions{State: state, Environment: runtimeEnv, TrustedFiles: trusted, Dependencies: deps, DriverTypes: driverTypes, AllowImplicitProxyVM: allowVM})
 	if err != nil {
 		return false, err
@@ -219,4 +223,78 @@ func applyAppleCompiledPod(ctx context.Context, state engine.State, lock *engine
 		return true, err
 	}
 	return journal != nil && journal.Pending != nil, err
+}
+
+// prepareAppleOpenClawStatePermissions sets mode 0700 on OpenClaw's durable
+// /root/.openclaw/state host directories for Apple pods whose effective user
+// (Compose user: override, or the image's default Config.User) is root.
+// Apple virtiofs rejects chmod on a bind-mount root with EPERM while allowing
+// chmod on child files; OpenClaw's applyPrivateModeSync tolerates that EPERM
+// only when the mounted state directory already has restrictive 0700 mode.
+// Non-root OpenClaw images (whether configured via Compose user: or image USER)
+// keep 0777 so Apple virtiofs 0:0 binds remain accessible, and Docker pods are
+// unaffected because openclaw Materialize keeps 0777.
+func prepareAppleOpenClawStatePermissions(ctx context.Context, compiled *pod.CompiledPod, results map[string]*driver.MaterializeResult, resolved map[string]*driver.ResolvedClaw, images *appleCompilerStore) error {
+	if compiled == nil {
+		return nil
+	}
+	svcByBase := map[string]pod.CompiledService{}
+	for _, svc := range compiled.Services {
+		if _, exists := svcByBase[svc.BaseName]; !exists {
+			svcByBase[svc.BaseName] = svc
+		}
+	}
+	for service, result := range results {
+		rc := resolved[service]
+		if rc == nil || rc.ClawType != "openclaw" || result == nil {
+			continue
+		}
+		compiledSvc, ok := svcByBase[service]
+		if !ok {
+			continue
+		}
+		effectiveUser := strings.TrimSpace(compiledSvc.User)
+		if effectiveUser == "" {
+			if images == nil || compiledSvc.Image == "" {
+				continue
+			}
+			info, err := images.image(ctx, compiledSvc.Image)
+			if err != nil {
+				return fmt.Errorf("service %q: inspect Apple OpenClaw image user: %w", service, err)
+			}
+			effectiveUser = strings.TrimSpace(info.User)
+		}
+		if !isAppleDefaultRootUser(effectiveUser) {
+			continue
+		}
+		for _, mount := range result.Mounts {
+			if mount.ContainerPath != "/root/.openclaw/state" {
+				continue
+			}
+			if mount.HostPath != "" {
+				if err := os.Chmod(mount.HostPath, 0o700); err != nil {
+					return fmt.Errorf("service %q: set Apple OpenClaw state permissions: %w", service, err)
+				}
+			}
+			for _, hostPath := range mount.HostPathByService {
+				if hostPath == "" {
+					continue
+				}
+				if err := os.Chmod(hostPath, 0o700); err != nil {
+					return fmt.Errorf("service %q: set Apple OpenClaw state permissions: %w", service, err)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func isAppleDefaultRootUser(user string) bool {
+	u := strings.TrimSpace(user)
+	if u == "" {
+		return true
+	}
+	uid, _, _ := strings.Cut(u, ":")
+	uid = strings.TrimSpace(uid)
+	return uid == "root" || uid == "0"
 }

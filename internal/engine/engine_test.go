@@ -15,17 +15,19 @@ var appleSilicon = Host{OS: "darwin", Arch: "arm64"}
 func TestSelectPrecedence(t *testing.T) {
 	cases := []struct {
 		name, flag, env string
+		host            Host
 		want            Selection
 	}{
-		{"nothing set", "", "", Selection{Kind: Docker, Source: SourceDefault}},
-		{"env", "", "apple", Selection{Kind: Apple, Source: SourceEnv, Explicit: true}},
-		{"flag beats env", "docker", "apple", Selection{Kind: Docker, Source: SourceFlag, Explicit: true}},
-		{"auto flag beats env and is not explicit", "auto", "apple", Selection{Kind: Docker, Source: SourceFlag}},
-		{"case and space", "", " Apple ", Selection{Kind: Apple, Source: SourceEnv, Explicit: true}},
+		{"nothing set on apple silicon", "", "", appleSilicon, Selection{Kind: Apple, Source: SourceDefault}},
+		{"nothing set on linux", "", "", Host{OS: "linux", Arch: "arm64"}, Selection{Kind: Docker, Source: SourceDefault}},
+		{"env overrides default", "", "docker", appleSilicon, Selection{Kind: Docker, Source: SourceEnv, Explicit: true}},
+		{"flag beats env", "docker", "apple", appleSilicon, Selection{Kind: Docker, Source: SourceFlag, Explicit: true}},
+		{"auto flag beats env and is not explicit", "auto", "docker", appleSilicon, Selection{Kind: Apple, Source: SourceFlag}},
+		{"case and space", "", " Apple ", Host{OS: "linux", Arch: "amd64"}, Selection{Kind: Apple, Source: SourceEnv, Explicit: true}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := Select(tc.flag, tc.env, appleSilicon)
+			got, err := Select(tc.flag, tc.env, tc.host)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -43,12 +45,19 @@ func TestSelectRejectsUnknownRuntime(t *testing.T) {
 	}
 }
 
-// The default stays Docker on every host until the Apple backend can run a
-// whole pod. Flipping it earlier would break `claw up` on every Mac.
-func TestHostDefaultIsDockerOnAppleSilicon(t *testing.T) {
-	for _, host := range []Host{appleSilicon, {OS: "darwin", Arch: "amd64"}, {OS: "linux", Arch: "arm64"}} {
+// Apple Silicon Macs default to Apple containers; all other hosts default to Docker.
+func TestHostDefaultByPlatform(t *testing.T) {
+	if got := HostDefault(appleSilicon); got != Apple {
+		t.Fatalf("apple silicon: default %q, want %q", got, Apple)
+	}
+	for _, host := range []Host{
+		{OS: "darwin", Arch: "amd64"},
+		{OS: "linux", Arch: "arm64"},
+		{OS: "linux", Arch: "amd64"},
+		{OS: "windows", Arch: "amd64"},
+	} {
 		if got := HostDefault(host); got != Docker {
-			t.Fatalf("%+v: default %q", host, got)
+			t.Fatalf("%+v: default %q, want %q", host, got, Docker)
 		}
 	}
 }

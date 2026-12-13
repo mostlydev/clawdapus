@@ -74,10 +74,12 @@ func Select(flagValue, envValue string, host Host) (Selection, error) {
 
 // HostDefault is the runtime "auto" resolves to on a host.
 //
-// It is Docker everywhere for now. Apple hosts switch to Apple once the Apple
-// backend can run a whole pod; until then a default that cannot start a pod
-// would break every `claw up` on a Mac.
-func HostDefault(Host) Kind {
+// Apple Silicon Macs default to Apple's container runtime; every other host
+// (Linux, Windows, Intel macOS) defaults to Docker Compose.
+func HostDefault(h Host) Kind {
+	if h.OS == "darwin" && h.Arch == "arm64" {
+		return Apple
+	}
 	return Docker
 }
 

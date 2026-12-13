@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/mostlydev/clawdapus/internal/driver/hermes"
+	"github.com/mostlydev/clawdapus/internal/engine"
 	"github.com/mostlydev/clawdapus/internal/infraimages"
 	"github.com/mostlydev/clawdapus/internal/inspect"
 	"github.com/mostlydev/clawdapus/internal/pod"
@@ -232,8 +233,22 @@ func pullInfraImagesFromRegistry(specs []infraImageSpec) error {
 	return nil
 }
 
-func pullCoreInfraImages() error {
-	return pullInfraImagesFromRegistry(coreInfraImageSpecs())
+func pullCoreInfraImages(kind engine.Kind) error {
+	return pullInfraImagesFromRegistry(filterInfraSpecsForRuntime(coreInfraImageSpecs(), kind))
+}
+
+func filterInfraSpecsForRuntime(specs []infraImageSpec, kind engine.Kind) []infraImageSpec {
+	if kind != engine.Apple {
+		return specs
+	}
+	filtered := make([]infraImageSpec, 0, len(specs))
+	for _, spec := range specs {
+		if spec.Component == infraComponentClawdash || spec.Component == infraComponentClawAPI {
+			continue
+		}
+		filtered = append(filtered, spec)
+	}
+	return filtered
 }
 
 // pullInfraImageFromRegistry pulls the infra image from the registry only.

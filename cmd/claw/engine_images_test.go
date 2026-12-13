@@ -187,3 +187,56 @@ func TestAppleBuildRuntimeRunsAOneOffContainer(t *testing.T) {
 		t.Fatalf("a failed probe must be an error, got %v", err)
 	}
 }
+
+func TestApplePullSkipsDockerSocketInfraImages(t *testing.T) {
+	appleCore := filterInfraSpecsForRuntime(coreInfraImageSpecs(), engine.Apple)
+	var appleComponents []string
+	for _, spec := range appleCore {
+		appleComponents = append(appleComponents, spec.Component)
+	}
+	wantApple := []string{infraComponentClawWall, infraComponentCllama}
+	if !reflect.DeepEqual(appleComponents, wantApple) {
+		t.Fatalf("apple core infra = %v, want %v", appleComponents, wantApple)
+	}
+
+	dockerCore := filterInfraSpecsForRuntime(coreInfraImageSpecs(), engine.Docker)
+	if len(dockerCore) != len(coreInfraImageSpecs()) {
+		t.Fatalf("docker core infra changed: got %d, want %d", len(dockerCore), len(coreInfraImageSpecs()))
+	}
+
+	// End-to-end pod pull on Apple skips clawdash while pulling cllama + service image.
+	dir := t.TempDir()
+	podFile := filepath.Join(dir, "claw-pod.yml")
+	podYAML := `
+x-claw:
+  pod: demo
+services:
+  bot:
+    image: ghcr.io/example/bot:latest
+    x-claw:
+      cllama: passthrough
+`
+	if err := os.WriteFile(podFile, []byte(podYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store := &fakeImageStore{}
+	prevNew := newAppleImages
+	newAppleImages = func() appleImages { return store }
+	t.Cleanup(func() { newAppleImages = prevNew })
+	setApplePreflight(t, []engine.Check{{Name: "apple", OK: true}})
+	setRuntimeFlag(t, "apple")
+
+	if err := runPullTarget(pullTarget{PodFile: podFile, HasPod: true}, pullOptions{NoRunners: true}); err != nil {
+		t.Fatalf("runPullTarget on apple: %v", err)
+	}
+	calls := strings.Join(store.calls, "\n")
+	if strings.Contains(calls, "clawdash") || strings.Contains(calls, "claw-api") {
+		t.Fatalf("apple pull should skip Docker-socket infra images, got %v", store.calls)
+	}
+	if !strings.Contains(calls, "pull "+preferredInfraImageRef(infraComponentCllama)) {
+		t.Fatalf("apple pull should pull cllama, got %v", store.calls)
+	}
+	if !strings.Contains(calls, "pull ghcr.io/example/bot:latest") {
+		t.Fatalf("apple pull should pull pod service image, got %v", store.calls)
+	}
+}

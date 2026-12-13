@@ -9,6 +9,7 @@ import (
 )
 
 func TestRunComposeUpRemediatesMissingRegistryImageWithPull(t *testing.T) {
+	setRuntimeFlag(t, "docker")
 	dir := t.TempDir()
 	podFile := filepath.Join(dir, "claw-pod.yml")
 	podYAML := `
@@ -39,6 +40,7 @@ services:
 }
 
 func TestRunComposeUpRemediatesMissingBuiltImageWithBuild(t *testing.T) {
+	setRuntimeFlag(t, "docker")
 	dir := t.TempDir()
 	podFile := filepath.Join(dir, "claw-pod.yml")
 	podYAML := `
@@ -138,6 +140,7 @@ func TestPullInfraImageFromRegistryFailsWhenNotPublished(t *testing.T) {
 }
 
 func TestRunPullDoesNotPullCllamaPolicyByDefault(t *testing.T) {
+	setRuntimeFlag(t, "docker")
 	dir := t.TempDir()
 	podFile := filepath.Join(dir, "claw-pod.yml")
 	podYAML := `
@@ -187,6 +190,7 @@ services:
 }
 
 func TestRunPullPullsCllamaPolicyForPolicyPod(t *testing.T) {
+	setRuntimeFlag(t, "docker")
 	dir := t.TempDir()
 	podFile := filepath.Join(dir, "claw-pod.yml")
 	podYAML := `
@@ -234,6 +238,7 @@ services:
 }
 
 func TestRunPullSkipsBuildOwnedServices(t *testing.T) {
+	setRuntimeFlag(t, "docker")
 	dir := t.TempDir()
 	podFile := filepath.Join(dir, "claw-pod.yml")
 	podYAML := `

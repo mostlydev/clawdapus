@@ -50,7 +50,7 @@ func appleLifecycleRefFor(ctx context.Context, source string, allowStale bool) (
 		return ref, true, err
 	}
 	if state == nil {
-		return ref, true, fmt.Errorf("no active Apple pod at %s; run 'claw up --runtime apple -d' first", dir)
+		return ref, true, fmt.Errorf("no active Apple pod at %s; run 'claw up -d' first", dir)
 	}
 	if composePodFile != "" && canonicalPath(source) != state.PodPath {
 		return ref, true, fmt.Errorf("Apple pod journal belongs to %q, not the requested file", state.PodPath)

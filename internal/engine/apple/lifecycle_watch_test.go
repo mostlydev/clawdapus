@@ -158,3 +158,53 @@ func TestAppleWatchSpecDoesNotPersistProbeCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAppleWatchProbeUpdatesDetailAfterStartPeriod(t *testing.T) {
+	w := &appleWatch{}
+	svc := watchService{Name: "assistant", ID: "claw-fixture-service-assistant-12345678"}
+	probe := WatchProbe{
+		Command:  []string{"true"},
+		Interval: 30 * time.Second,
+		Timeout:  10 * time.Second,
+		Grace:    120 * time.Second,
+		Retries:  3,
+	}
+	started := time.Date(2026, 12, 6, 3, 0, 0, 0, time.UTC)
+	s := &watchStatus{
+		startedAt: started,
+		firstSeen: started,
+		probeAt:   started.Add(300 * time.Second),
+		health:    watchHealth{Status: "starting", Detail: "within Apple healthcheck start period"},
+	}
+
+	// Inside start_period: failed probe keeps start-period detail.
+	ch := make(chan healthProbeResult, 1)
+	ch <- healthProbeResult{code: -1, err: true, startedAt: started}
+	s.results = ch
+	w.advanceProbe(context.Background(), svc, s, probe, started, started.Add(60*time.Second))
+	if s.health.Status != "starting" || s.health.Detail != "within Apple healthcheck start period" {
+		t.Fatalf("within grace got %+v", s.health)
+	}
+
+	// Past start_period: first failure updates detail instead of keeping start-period message.
+	ch = make(chan healthProbeResult, 1)
+	ch <- healthProbeResult{code: -1, err: true, startedAt: started}
+	s.results = ch
+	s.probeAt = started.Add(300 * time.Second)
+	w.advanceProbe(context.Background(), svc, s, probe, started, started.Add(150*time.Second))
+	if s.health.Status != "starting" || s.health.Detail != "Apple healthcheck did not complete (1/3 failures)" {
+		t.Fatalf("post-grace first failure got %+v", s.health)
+	}
+
+	// Third failure marks service unhealthy.
+	for i := 2; i <= 3; i++ {
+		ch = make(chan healthProbeResult, 1)
+		ch <- healthProbeResult{code: -1, err: true, startedAt: started}
+		s.results = ch
+		s.probeAt = started.Add(300 * time.Second)
+		w.advanceProbe(context.Background(), svc, s, probe, started, started.Add(time.Duration(150+30*i)*time.Second))
+	}
+	if s.health.Status != "unhealthy" || s.health.Detail != "Apple healthcheck did not complete" {
+		t.Fatalf("third failure got %+v", s.health)
+	}
+}

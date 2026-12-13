@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/mostlydev/clawdapus/internal/driver"
@@ -256,6 +257,47 @@ func TestParseProbeResponse(t *testing.T) {
 	}
 	if detail != "service ready" {
 		t.Fatalf("unexpected detail: %q", detail)
+	}
+}
+
+func TestMaterializeChmodsRuntimeDirsAcrossRestrictiveUmask(t *testing.T) {
+	prev := syscall.Umask(0o077)
+	t.Cleanup(func() { syscall.Umask(prev) })
+
+	rc, tmp := newTestRC(t)
+	runtimeDir := filepath.Join(tmp, "runtime")
+	if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	d := &Driver{}
+	if _, err := d.Materialize(rc, driver.MaterializeOpts{RuntimeDir: runtimeDir}); err != nil {
+		t.Fatalf("Materialize failed: %v", err)
+	}
+
+	for _, dir := range []string{
+		filepath.Join(runtimeDir, "picoclaw-home"),
+		filepath.Join(runtimeDir, "picoclaw-home", "workspace"),
+	} {
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatalf("stat %s: %v", dir, err)
+		}
+		if got := info.Mode().Perm(); got != 0o777 {
+			t.Fatalf("%s perm = %#o, want 0777", dir, got)
+		}
+	}
+	for _, file := range []string{
+		filepath.Join(runtimeDir, "picoclaw-home", "config.json"),
+		filepath.Join(runtimeDir, "picoclaw-home", "workspace", "AGENTS.md"),
+	} {
+		info, err := os.Stat(file)
+		if err != nil {
+			t.Fatalf("stat %s: %v", file, err)
+		}
+		if got := info.Mode().Perm(); got != 0o644 {
+			t.Fatalf("%s perm = %#o, want 0644", file, got)
+		}
 	}
 }
 

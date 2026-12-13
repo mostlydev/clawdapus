@@ -104,6 +104,9 @@ func (d *Driver) Materialize(rc *driver.ResolvedClaw, opts driver.MaterializeOpt
 	if err := os.MkdirAll(homeDir, 0o777); err != nil {
 		return nil, fmt.Errorf("nanobot driver: create nanobot home dir: %w", err)
 	}
+	if err := os.Chmod(homeDir, 0o777); err != nil {
+		return nil, fmt.Errorf("nanobot driver: chmod nanobot home dir: %w", err)
+	}
 	configPath := filepath.Join(homeDir, "config.json")
 	if err := os.WriteFile(configPath, configData, 0o644); err != nil {
 		return nil, fmt.Errorf("nanobot driver: write config.json: %w", err)
@@ -112,6 +115,9 @@ func (d *Driver) Materialize(rc *driver.ResolvedClaw, opts driver.MaterializeOpt
 	workspaceDir := filepath.Join(homeDir, "workspace")
 	if err := os.MkdirAll(workspaceDir, 0o777); err != nil {
 		return nil, fmt.Errorf("nanobot driver: create workspace dir: %w", err)
+	}
+	if err := os.Chmod(workspaceDir, 0o777); err != nil {
+		return nil, fmt.Errorf("nanobot driver: chmod workspace dir: %w", err)
 	}
 
 	agentContent, err := os.ReadFile(rc.AgentHostPath)
@@ -133,6 +139,9 @@ func (d *Driver) Materialize(rc *driver.ResolvedClaw, opts driver.MaterializeOpt
 		cronPath := filepath.Join(homeDir, "cron", "jobs.json")
 		if err := os.MkdirAll(filepath.Dir(cronPath), 0o777); err != nil {
 			return nil, fmt.Errorf("nanobot driver: create cron dir: %w", err)
+		}
+		if err := os.Chmod(filepath.Dir(cronPath), 0o777); err != nil {
+			return nil, fmt.Errorf("nanobot driver: chmod cron dir: %w", err)
 		}
 		cronJSON, err := generateCronJobsJSON(rc)
 		if err != nil {
