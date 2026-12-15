@@ -441,7 +441,7 @@ git commit -m "feat(claw-api): wire threshold-based alerts into /fleet/alerts en
 ### Task 5: Update ADR-014 status
 
 **Files:**
-- Modify: `docs/decisions/014-telemetry-normalization-and-audit.md:1-6`
+- Modify: `docs/decisions/0014-telemetry-normalization-and-audit.md:1-6`
 
 **Step 1: Update ADR status**
 
@@ -463,7 +463,7 @@ Add after the Depends-on line:
 
 ```bash
 cd /Users/wojtek/dev/ai/clawdapus/.worktrees/master-claw
-git add docs/decisions/014-telemetry-normalization-and-audit.md
+git add docs/decisions/0014-telemetry-normalization-and-audit.md
 git commit -m "docs: update ADR-014 status to Accepted — telemetry pipeline implemented"
 ```
 
@@ -776,7 +776,7 @@ git commit -m "test: verify master-claw example pod parses with master, feeds, a
 ### Task 8: Update ADR-012 status
 
 **Files:**
-- Modify: `docs/decisions/012-master-claw-fleet-governance.md:1-6`
+- Modify: `docs/decisions/0012-master-claw-fleet-governance.md:1-6`
 
 **Step 1: Update status**
 
@@ -791,7 +791,7 @@ Add after Depends-on:
 
 ```bash
 cd /Users/wojtek/dev/ai/clawdapus/.worktrees/master-claw
-git add docs/decisions/012-master-claw-fleet-governance.md
+git add docs/decisions/0012-master-claw-fleet-governance.md
 git commit -m "docs: update ADR-012 status to Accepted — read plane and example implemented"
 ```
 

@@ -312,7 +312,7 @@ Pick a driver based on what you need. All drivers support `MODEL`, `AGENT`, `CLL
 | Non-root container | — | — | — | ✅ |
 
 Retired drivers (`nanoclaw`, `microclaw`, `nullclaw`) fail `claw up` with a migration
-message; see [ADR-026](docs/decisions/026-runner-adoption-and-retirement.md).
+message; see [ADR-026](docs/decisions/0026-runner-adoption-and-retirement.md).
 
 ¹ PicoClaw long-tail: WhatsApp, Feishu, LINE, QQ, DingTalk, OneBot, WeCom, WeCom App, Pico, MaixCam.
 `claw init` scaffolds `generic` (alpine:3.20, no driver enforcement) for custom runtimes.
@@ -648,25 +648,26 @@ each — see **[How It Fits Together](https://clawdapus.dev/guide/architecture)*
 - [`docs/PROJECT_STATE.md`](./docs/PROJECT_STATE.md) — canonical shipped-vs-planned reconciliation and ADR status index
 - [`MANIFESTO.md`](./MANIFESTO.md) — vision, principles, full architecture
 - [`docs/CLLAMA_SPEC.md`](./docs/CLLAMA_SPEC.md) — Standardized Sidecar interface for policy and compute metering
-- [`docs/decisions/001-cllama-transport.md`](./docs/decisions/001-cllama-transport.md) — ADR: cllama as sidecar HTTP proxy
-- [`docs/decisions/002-runtime-authority.md`](./docs/decisions/002-runtime-authority.md) — ADR: compose-only lifecycle authority
-- [`docs/decisions/003-topology-simplification.md`](./docs/decisions/003-topology-simplification.md) — ADR: Topology simplification and the HANDLE directive
-- [`docs/decisions/004-service-surface-skills.md`](./docs/decisions/004-service-surface-skills.md) — ADR: Service surface skills strategy
-- [`docs/decisions/006-invoke-scheduling.md`](./docs/decisions/006-invoke-scheduling.md) — ADR: INVOKE scheduling mechanism
-- [`docs/decisions/007-llm-isolation-credential-starvation.md`](./docs/decisions/007-llm-isolation-credential-starvation.md) — ADR: LLM Isolation via Credential Starvation
-- [`docs/decisions/008-cllama-sidecar-standard.md`](./docs/decisions/008-cllama-sidecar-standard.md) — ADR: cllama as a Standardized Sidecar Interface
-- [`docs/decisions/009-contract-composition-and-policy.md`](./docs/decisions/009-contract-composition-and-policy.md) — ADR: Contract Composition and Policy Inclusion
-- [`docs/decisions/010-cli-surface-simplification.md`](./docs/decisions/010-cli-surface-simplification.md) — ADR: CLI Surface Simplification (`claw compose *` → `claw *`)
-- [`docs/decisions/011-canonical-project-layout.md`](./docs/decisions/011-canonical-project-layout.md) — ADR: Canonical-By-Default Scaffold Layout
-- [`docs/decisions/012-master-claw-fleet-governance.md`](./docs/decisions/012-master-claw-fleet-governance.md) — ADR: Master Claw and Fleet Governance
-- [`docs/decisions/013-context-feeds.md`](./docs/decisions/013-context-feeds.md) — ADR: Context Feeds — Live Data Injection for Claws
-- [`docs/decisions/014-telemetry-normalization-and-audit.md`](./docs/decisions/014-telemetry-normalization-and-audit.md) — ADR: Telemetry Normalization and `claw audit`
-- [`docs/decisions/015-claw-api-authentication-and-scoping.md`](./docs/decisions/015-claw-api-authentication-and-scoping.md) — ADR: `claw-api` Authentication and Authorization Scoping
-- [`docs/decisions/016-canonical-social-identity-and-conformance-spikes.md`](./docs/decisions/016-canonical-social-identity-and-conformance-spikes.md) — ADR: Canonical Social Identity and Conformance Spikes
-- [`docs/decisions/017-pod-defaults-and-service-self-description.md`](./docs/decisions/017-pod-defaults-and-service-self-description.md) — ADR: Pod-Level Defaults and Service Self-Description (`claw.describe`, provider-owned feeds)
-- [`docs/decisions/018-session-history-and-memory-retention.md`](./docs/decisions/018-session-history-and-memory-retention.md) — ADR: Session History and Persistent Memory Surfaces (two surfaces, two owners, phase model)
-- [`docs/decisions/020-cllama-compiled-tool-mediation.md`](./docs/decisions/020-cllama-compiled-tool-mediation.md) — ADR: Compiled Tool Plane with Native and Mediated Execution Modes
-- [`docs/decisions/021-memory-plane-and-pluggable-recall.md`](./docs/decisions/021-memory-plane-and-pluggable-recall.md) — ADR: Memory Plane as a Compiled Capability
+- [`docs/decisions/README.md`](./docs/decisions/README.md) — index of all architecture decision records (`docs/decisions/NNNN-slug.md`)
+- [`docs/decisions/0001-cllama-transport.md`](./docs/decisions/0001-cllama-transport.md) — ADR: cllama as sidecar HTTP proxy
+- [`docs/decisions/0002-runtime-authority.md`](./docs/decisions/0002-runtime-authority.md) — ADR: compose-only lifecycle authority
+- [`docs/decisions/0003-topology-simplification.md`](./docs/decisions/0003-topology-simplification.md) — ADR: Topology simplification and the HANDLE directive
+- [`docs/decisions/0004-service-surface-skills.md`](./docs/decisions/0004-service-surface-skills.md) — ADR: Service surface skills strategy
+- [`docs/decisions/0006-invoke-scheduling.md`](./docs/decisions/0006-invoke-scheduling.md) — ADR: INVOKE scheduling mechanism
+- [`docs/decisions/0007-llm-isolation-credential-starvation.md`](./docs/decisions/0007-llm-isolation-credential-starvation.md) — ADR: LLM Isolation via Credential Starvation
+- [`docs/decisions/0008-cllama-sidecar-standard.md`](./docs/decisions/0008-cllama-sidecar-standard.md) — ADR: cllama as a Standardized Sidecar Interface
+- [`docs/decisions/0009-contract-composition-and-policy.md`](./docs/decisions/0009-contract-composition-and-policy.md) — ADR: Contract Composition and Policy Inclusion
+- [`docs/decisions/0010-cli-surface-simplification.md`](./docs/decisions/0010-cli-surface-simplification.md) — ADR: CLI Surface Simplification (`claw compose *` → `claw *`)
+- [`docs/decisions/0011-canonical-project-layout.md`](./docs/decisions/0011-canonical-project-layout.md) — ADR: Canonical-By-Default Scaffold Layout
+- [`docs/decisions/0012-master-claw-fleet-governance.md`](./docs/decisions/0012-master-claw-fleet-governance.md) — ADR: Master Claw and Fleet Governance
+- [`docs/decisions/0013-context-feeds.md`](./docs/decisions/0013-context-feeds.md) — ADR: Context Feeds — Live Data Injection for Claws
+- [`docs/decisions/0014-telemetry-normalization-and-audit.md`](./docs/decisions/0014-telemetry-normalization-and-audit.md) — ADR: Telemetry Normalization and `claw audit`
+- [`docs/decisions/0015-claw-api-authentication-and-scoping.md`](./docs/decisions/0015-claw-api-authentication-and-scoping.md) — ADR: `claw-api` Authentication and Authorization Scoping
+- [`docs/decisions/0016-canonical-social-identity-and-conformance-spikes.md`](./docs/decisions/0016-canonical-social-identity-and-conformance-spikes.md) — ADR: Canonical Social Identity and Conformance Spikes
+- [`docs/decisions/0017-pod-defaults-and-service-self-description.md`](./docs/decisions/0017-pod-defaults-and-service-self-description.md) — ADR: Pod-Level Defaults and Service Self-Description (`claw.describe`, provider-owned feeds)
+- [`docs/decisions/0018-session-history-and-memory-retention.md`](./docs/decisions/0018-session-history-and-memory-retention.md) — ADR: Session History and Persistent Memory Surfaces (two surfaces, two owners, phase model)
+- [`docs/decisions/0020-cllama-compiled-tool-mediation.md`](./docs/decisions/0020-cllama-compiled-tool-mediation.md) — ADR: Compiled Tool Plane with Native and Mediated Execution Modes
+- [`docs/decisions/0021-memory-plane-and-pluggable-recall.md`](./docs/decisions/0021-memory-plane-and-pluggable-recall.md) — ADR: Memory Plane as a Compiled Capability
 - [`docs/UPDATING.md`](./docs/UPDATING.md) — checklist of everything to update when implementation changes
 - [`TESTING.md`](./TESTING.md) — unit, E2E, and spike test runbook
 

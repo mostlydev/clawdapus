@@ -1886,8 +1886,8 @@ if len(rc.Cllama) > 0 {
 
 **Files:**
 - Modify: `docs/CLLAMA_SPEC.md` — fix Section 4.D (`/claw/AGENTS.md` → `/claw/context/<agent-id>/AGENTS.md`), fix Section 6 (`CLAW_ID` → bearer-token identity)
-- Modify: `docs/decisions/001-cllama-transport.md` — update to reflect typed proxy naming (`cllama-<type>`) and `Cllama []string`
-- Modify: `docs/decisions/008-cllama-sidecar-standard.md` — add note about multi-proxy data model
+- Modify: `docs/decisions/0001-cllama-transport.md` — update to reflect typed proxy naming (`cllama-<type>`) and `Cllama []string`
+- Modify: `docs/decisions/0008-cllama-sidecar-standard.md` — add note about multi-proxy data model
 - Modify: `CLAUDE.md` — update Implementation Status table (Phase 4 → IN PROGRESS), add cllama-related decisions
 
 **Step 1: Fix CLLAMA_SPEC.md**

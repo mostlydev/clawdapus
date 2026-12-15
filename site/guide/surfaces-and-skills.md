@@ -173,7 +173,7 @@ x-claw:
 During `claw up`, the compiler resolves feed names against a registry built from all service descriptors in the pod. The result is a feed manifest injected into the cllama context, telling the proxy where to fetch data and how often to refresh it.
 
 ::: warning Feeds Are Provider-Owned
-Feeds are declared by the service that provides the data, not by the agent that consumes it. The consumer subscribes by name and never needs to know the provider's endpoint path, TTL, or auth scheme. See [ADR-017](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/017-pod-defaults-and-service-self-description.md) for the design rationale.
+Feeds are declared by the service that provides the data, not by the agent that consumes it. The consumer subscribes by name and never needs to know the provider's endpoint path, TTL, or auth scheme. See [ADR-017](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/0017-pod-defaults-and-service-self-description.md) for the design rationale.
 :::
 
 ### Feed Resolution

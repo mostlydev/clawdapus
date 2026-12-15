@@ -2,7 +2,7 @@
 
 **Date:** 2026-02-27
 **Status:** Accepted
-**Supersedes:** Decision in phase2-progress.md (legacy compose-namespaced lifecycle commands)
+**Supersedes:** Decision in 2026-02-20-phase2-progress.md (legacy compose-namespaced lifecycle commands)
 
 ## Context
 

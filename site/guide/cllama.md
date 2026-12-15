@@ -63,7 +63,7 @@ Token validation is fail-closed: unknown or missing tokens are denied before any
 
 ## Transport Model
 
-The proxy exposes a canonical **ingress surface matrix** — a small set of runner-facing HTTP surfaces that together form the cllama transport contract. See [ADR-023](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/023-cllama-ingress-surface-matrix.md) for the architectural rationale.
+The proxy exposes a canonical **ingress surface matrix** — a small set of runner-facing HTTP surfaces that together form the cllama transport contract. See [ADR-023](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/0023-cllama-ingress-surface-matrix.md) for the architectural rationale.
 
 | Surface | Path | Payload family | Default use |
 |---------|------|----------------|-------------|

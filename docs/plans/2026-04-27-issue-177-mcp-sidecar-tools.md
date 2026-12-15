@@ -250,7 +250,7 @@ Files to add/touch:
 
 ### Phase 5d — docs
 
-- `docs/decisions/020-cllama-compiled-tool-mediation.md`: append an
+- `docs/decisions/0020-cllama-compiled-tool-mediation.md`: append an
   Implementation Status note flipping Phase 5 partial-shipped (sidecar
   transport done, `claw discover` deferred).
 - `README.md` and/or `docs/plans/2026-04-05-issue-115-managed-tools-injection.md`:

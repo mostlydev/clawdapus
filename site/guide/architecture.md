@@ -36,7 +36,7 @@ infra images ─┘
 
 The compiler's invariants — compile-time not runtime, provider-owns/consumer-subscribes,
 pod-level defaults with service overrides, one canonical descriptor, services self-describe —
-are detailed in [Compilation Principles](/guide/compilation-principles) ([ADR-017](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/017-pod-defaults-and-service-self-description.md)).
+are detailed in [Compilation Principles](/guide/compilation-principles) ([ADR-017](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/0017-pod-defaults-and-service-self-description.md)).
 
 ## The planes
 
@@ -60,24 +60,24 @@ spread to extend. Non-cognitive services (a Rails app, Postgres) are first-class
 An independent, intercepting proxy under the operator's exclusive control. It enforces
 governance through **credential starvation**: the proxy holds the real provider API keys; each
 agent gets only a bearer token, so every LLM call *must* pass through it
-([ADR-007](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/007-llm-isolation-credential-starvation.md)).
+([ADR-007](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/0007-llm-isolation-credential-starvation.md)).
 Beyond isolation, cllama:
 
 - **mediates compiled tools** — services declare callable tools in `claw.describe`; `claw up`
   compiles a deny-by-default per-agent catalog; cllama injects the schemas, executes
   `tool_call`s against the service, and loops until terminal text, transparently to the runner
-  ([ADR-020](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/020-cllama-compiled-tool-mediation.md)) → [Managed Tools](/guide/tools);
+  ([ADR-020](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/0020-cllama-compiled-tool-mediation.md)) → [Managed Tools](/guide/tools);
 - **emits normalized telemetry** — every request, response, intervention, and tool round is
   recorded, surfaced by **`claw audit`**
-  ([ADR-014](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/014-telemetry-normalization-and-audit.md)).
+  ([ADR-014](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/0014-telemetry-normalization-and-audit.md)).
 
 → [cllama Governance Proxy](/guide/cllama)
 
 ### Memory plane
 
 Two durable surfaces plus an ambient recall layer, all surviving container restarts and runner
-swaps ([ADR-018](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/018-session-history-and-memory-retention.md),
-[ADR-021](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/021-memory-plane-and-pluggable-recall.md)):
+swaps ([ADR-018](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/0018-session-history-and-memory-retention.md),
+[ADR-021](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/0021-memory-plane-and-pluggable-recall.md)):
 
 - **Session history** — infrastructure-owned; cllama captures every successful turn to a durable
   ledger outside the runtime tree, with no runner cooperation.
@@ -95,16 +95,16 @@ When an agent declares a `service://` surface, `claw up` reads that service's `c
 descriptor and projects its feeds, endpoints, auth, and skills into the agent's generated
 `CLAWDAPUS.md` and feed manifests — deny-by-default, subscribe-by-name. Add a service to the
 pod and the agent automatically receives the manual for it
-([ADR-004](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/004-service-surface-skills.md),
-[ADR-013](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/013-context-feeds.md)).
+([ADR-004](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/0004-service-surface-skills.md),
+[ADR-013](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/0013-context-feeds.md)).
 → [Surfaces & Skills](/guide/surfaces-and-skills)
 
 ### Social plane — HANDLE
 
 `HANDLE` declares an agent's chat-platform identity and broadcasts its handle ID to every
 service in the pod as an environment variable, so a service can `@mention` a specific bot
-without hardcoding IDs ([ADR-003](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/003-topology-simplification.md),
-[ADR-016](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/016-canonical-social-identity-and-conformance-spikes.md)).
+without hardcoding IDs ([ADR-003](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/0003-topology-simplification.md),
+[ADR-016](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/0016-canonical-social-identity-and-conformance-spikes.md)).
 → [Social Topology](/guide/social-topology)
 
 ### Fleet plane — claw-api & Master Claw
@@ -112,8 +112,8 @@ without hardcoding IDs ([ADR-003](https://github.com/mostlydev/clawdapus/blob/ma
 `x-claw.master` auto-injects a `claw-api` service and wires the designated agent with a scoped
 bearer token and `CLAW_API_URL`, so an in-pod **Master Claw** can read fleet telemetry and act
 through the API's authenticated, scope-checked surface
-([ADR-012](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/012-master-claw-fleet-governance.md),
-[ADR-015](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/015-claw-api-authentication-and-scoping.md)).
+([ADR-012](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/0012-master-claw-fleet-governance.md),
+[ADR-015](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/0015-claw-api-authentication-and-scoping.md)).
 The proxy is the sensory organ (telemetry + hard limits); the Master Claw is the brain that
 decides. How an organization defines drift and what the Master Claw does with the telemetry is
 operator policy, not built-in behavior — see [Roadmap](#what-ships-today-vs-roadmap).

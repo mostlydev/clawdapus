@@ -3,7 +3,7 @@
 **Date:** 2026-04-09
 **Status:** Draft
 **Issue:** #128
-**ADR:** `docs/decisions/024-runner-base-refresh-from-upstream.md`
+**ADR:** `docs/decisions/0024-runner-base-refresh-from-upstream.md`
 **Alternative considered:** an explicit `claw runners update` top-level verb
 
 ## Goal

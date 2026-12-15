@@ -1,6 +1,6 @@
 # Task-home profile for per-run workers (2026-11-09)
 
-**Status:** Proposed, issue #394. Decision record: [ADR-027](../decisions/027-task-home-per-run-profile.md).
+**Status:** Proposed, issue #394. Decision record: [ADR-027](../decisions/0027-task-home-per-run-profile.md).
 Security review: [task-home security review](../reviews/2026-11-09-task-home-security.md).
 
 This document extends [the per-run worker design](2026-10-20-per-run-workers.md). Read that first;
@@ -311,7 +311,7 @@ browser and web toolsets are off: there is no channel, no schedule and no route 
 
 ## Model access through a subscription sign-in (placeholder)
 
-> Decided later in ADR-028 (`docs/decisions/028-plan-sign-in-model-routes.md`): a plan is a
+> Decided later in ADR-028 (`docs/decisions/0028-plan-sign-in-model-routes.md`): a plan is a
 > cllama provider, and the declared model chain is the routing order. The text below is the
 > placeholder as written before that decision.
 
