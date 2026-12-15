@@ -190,5 +190,5 @@ The compilation pipeline runs in two phases because some artifacts depend on inf
 cllama wiring is resolved before materialization because drivers need the bearer token and proxy URL during config generation. Feed resolution happens after image inspection because the parser has no image knowledge -- descriptors only exist once images are inspected.
 
 ::: info Further Reading
-These principles were formalized in [ADR-017: Pod-Level Defaults and Service Self-Description](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/017-pod-defaults-and-service-self-description.md). The ADR covers the full rationale, override semantics, and migration consequences.
+These principles were formalized in [ADR-017: Pod-Level Defaults and Service Self-Description](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/0017-pod-defaults-and-service-self-description.md). The ADR covers the full rationale, override semantics, and migration consequences.
 :::

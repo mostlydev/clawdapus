@@ -11,8 +11,8 @@ Core docs:
 - `MANIFESTO.md` — project vision
 - `README.md` — current user-facing CLI and examples
 - `docs/CLLAMA_SPEC.md` — cllama proxy contract
-- `docs/decisions/` — ADRs
-- `docs/plans/` — implementation plans and historical design notes
+- `docs/decisions/README.md` — ADR index (`docs/decisions/NNNN-slug.md`; read relevant decisions before planning, and supersede with a new record rather than overriding quietly)
+- `docs/plans/` — implementation plans (`docs/plans/YYYY-MM-DD-slug.md`) and historical design notes
 - [GitHub Project Board](https://github.com/users/mostlydev/projects/2) — prioritized roadmap (kanban).
   Workflow:
   - move an issue to `In progress` when actively working on it

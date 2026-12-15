@@ -30,7 +30,7 @@
 
 If context is lost, read these files in order:
 1. `docs/plans/2026-02-20-phase2-runtime-driver.md` — full implementation plan
-2. `docs/plans/phase2-progress.md` — this file (which tasks are done)
+2. `docs/plans/2026-02-20-phase2-progress.md` — this file (which tasks are done)
 3. `docs/plans/2026-02-20-vertical-spike-clawfile-build.md` — Phase 1 completion + Phase 2 outline
 4. `CLAUDE.md` — project conventions
 

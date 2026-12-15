@@ -361,7 +361,7 @@ template for operators.
   `cmd/claw/skill_data/SKILL.md`): document `x-claw.mcp-stdio` + the
   `claw-mcp-stdio` image so agents using the skill can guide operators.
 - **`README.md`:** one-line callout in the feature list.
-- **`docs/decisions/020-cllama-compiled-tool-mediation.md`:** add a Phase 5b
+- **`docs/decisions/0020-cllama-compiled-tool-mediation.md`:** add a Phase 5b
   status section noting stdio wrapper added in v0.12.0 (issue #179).
 
 ## 9. Release impact

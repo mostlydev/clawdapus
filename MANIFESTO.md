@@ -55,9 +55,9 @@ A running Claw bifurcates cognition into two independent layers: internal execut
 
 These layers are independently versioned, independently deployable, and independently auditable. Swap the runner without touching the persona. Swap the persona without touching the contract.
 
-Two persistence surfaces support the running bot. **Session history** is infrastructure-owned: the governance proxy captures every successful LLM turn at the network boundary and writes it to a durable directory outside the runtime tree. This happens regardless of runner type, without any runner cooperation. **Portable memory** is runner-owned: the agent's scratch and note-taking space, mounted at `/claw/memory`. Both surfaces survive container restarts and `claw up` re-runs. A bot deployed for months does not lose its conversational past when its container is recreated. See [ADR-018](docs/decisions/018-session-history-and-memory-retention.md).
+Two persistence surfaces support the running bot. **Session history** is infrastructure-owned: the governance proxy captures every successful LLM turn at the network boundary and writes it to a durable directory outside the runtime tree. This happens regardless of runner type, without any runner cooperation. **Portable memory** is runner-owned: the agent's scratch and note-taking space, mounted at `/claw/memory`. Both surfaces survive container restarts and `claw up` re-runs. A bot deployed for months does not lose its conversational past when its container is recreated. See [ADR-018](docs/decisions/0018-session-history-and-memory-retention.md).
 
-A planned **ambient memory plane** would build on these surfaces. Pluggable memory services would consume the session history ledger, derive durable state — facts, commitments, episodic summaries, project context — and the governance proxy would recall that state into future turns automatically. Memory recall would be query-aware: unlike feeds, which deliver the same cached content regardless of conversation, recall would be shaped by the current inference request. Memory intelligence — embeddings, ranking, summarization, graph extraction — would live in swappable services behind a stable contract, not in the proxy or the runner. See [ADR-021](docs/decisions/021-memory-plane-and-pluggable-recall.md).
+A planned **ambient memory plane** would build on these surfaces. Pluggable memory services would consume the session history ledger, derive durable state — facts, commitments, episodic summaries, project context — and the governance proxy would recall that state into future turns automatically. Memory recall would be query-aware: unlike feeds, which deliver the same cached content regardless of conversation, recall would be shaped by the current inference request. Memory intelligence — embeddings, ranking, summarization, graph extraction — would live in swappable services behind a stable contract, not in the proxy or the runner. See [ADR-021](docs/decisions/0021-memory-plane-and-pluggable-recall.md).
 
 ### V. The Behavioral Contract
 
@@ -184,13 +184,13 @@ Architecture decisions and implementation plans live alongside this manifesto:
 - [How It Fits Together](https://clawdapus.dev/guide/architecture) — the systems map and shipped-vs-roadmap picture
 - [docs/PROJECT_STATE.md](docs/PROJECT_STATE.md) — canonical shipped-vs-planned reconciliation and ADR status index
 - [Architecture Plan](docs/plans/2026-02-18-clawdapus-architecture.md) — original phased implementation plan (historical)
-- [ADR-001: cllama Transport](docs/decisions/001-cllama-transport.md) — HTTP proxy as bidirectional LLM interceptor
-- [ADR-002: Runtime Authority](docs/decisions/002-runtime-authority.md) — compose-only lifecycle, SDK read-only
-- [ADR-003: Topology Simplification](docs/decisions/003-topology-simplification.md) — moving channel identity to HANDLE
-- [ADR-004: Service Surface Skills](docs/decisions/004-service-surface-skills.md) — `claw.skill.emit` and fallback generation
-- [ADR-017: Pod-Level Defaults and Service Self-Description](docs/decisions/017-pod-defaults-and-service-self-description.md) — `claw.describe`, provider-owned feeds, compilation principles
-- [ADR-006: INVOKE Scheduling](docs/decisions/006-invoke-scheduling.md) — native runner scheduling over system cron
-- [ADR-007: Credential Starvation](docs/decisions/007-llm-isolation-credential-starvation.md) — isolating LLM traffic without breaking egress
-- [ADR-008: cllama Sidecar Standard](docs/decisions/008-cllama-sidecar-standard.md) — formalizing the context-aware proxy
-- [ADR-009: Contract Composition](docs/decisions/009-contract-composition-and-policy.md) — modularizing context via includes
+- [ADR-001: cllama Transport](docs/decisions/0001-cllama-transport.md) — HTTP proxy as bidirectional LLM interceptor
+- [ADR-002: Runtime Authority](docs/decisions/0002-runtime-authority.md) — compose-only lifecycle, SDK read-only
+- [ADR-003: Topology Simplification](docs/decisions/0003-topology-simplification.md) — moving channel identity to HANDLE
+- [ADR-004: Service Surface Skills](docs/decisions/0004-service-surface-skills.md) — `claw.skill.emit` and fallback generation
+- [ADR-017: Pod-Level Defaults and Service Self-Description](docs/decisions/0017-pod-defaults-and-service-self-description.md) — `claw.describe`, provider-owned feeds, compilation principles
+- [ADR-006: INVOKE Scheduling](docs/decisions/0006-invoke-scheduling.md) — native runner scheduling over system cron
+- [ADR-007: Credential Starvation](docs/decisions/0007-llm-isolation-credential-starvation.md) — isolating LLM traffic without breaking egress
+- [ADR-008: cllama Sidecar Standard](docs/decisions/0008-cllama-sidecar-standard.md) — formalizing the context-aware proxy
+- [ADR-009: Contract Composition](docs/decisions/0009-contract-composition-and-policy.md) — modularizing context via includes
 - [CLLAMA_SPEC.md](docs/CLLAMA_SPEC.md) — The technical specification for the proxy standard

@@ -1173,7 +1173,7 @@ This is not a full implementation checklist, but it identifies the likely change
 - `internal/cllama/context.go`
 - `internal/pod/compose_emit.go`
 - `docs/CLLAMA_SPEC.md`
-- `docs/decisions/021-memory-plane-and-pluggable-recall.md`
+- `docs/decisions/0021-memory-plane-and-pluggable-recall.md`
 
 ### cllama submodule
 

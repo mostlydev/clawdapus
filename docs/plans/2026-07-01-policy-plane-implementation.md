@@ -1,7 +1,7 @@
 # Policy Plane Implementation — #308 → #307 → #309 (2026-07-01)
 
 **Status:** DRAFT — awaiting adversarial review. Implements the ratified contract in
-[ADR-025](../decisions/025-policy-plane.md); this plan does not re-decide the architecture, only
+[ADR-025](../decisions/0025-policy-plane.md); this plan does not re-decide the architecture, only
 sequences and scopes the build.
 
 **Depends on:** ADR-025 (Accepted). #310 (budget enforcement) already shipped as PR #322 (cllama

@@ -1,7 +1,7 @@
 # Issue #182 — Self-discovery for stdio MCP sidecars
 
 **Issue:** https://github.com/mostlydev/clawdapus/issues/182
-**Related:** #179 (stdio wrapper landed in v0.12.0), #177 (Streamable HTTP MCP transport in v0.11.0/cllama v0.5.0), [ADR-020](../decisions/020-cllama-compiled-tool-mediation.md).
+**Related:** #179 (stdio wrapper landed in v0.12.0), #177 (Streamable HTTP MCP transport in v0.11.0/cllama v0.5.0), [ADR-020](../decisions/0020-cllama-compiled-tool-mediation.md).
 **Workflow:** Claude drafts → Codex reviews + implements → Claude tests + releases.
 **Target release:** clawdapus v0.13.0. cllama is **not** touched.
 
@@ -238,7 +238,7 @@ Manual real-world test: re-run the existing `examples/perplexity-stdio/` example
 - **`site/guide/cli.md`**: new `claw discover` reference; new `--discover-tools` flag on `claw up`.
 - **`skills/clawdapus/SKILL.md`** + embedded mirror: add `claw discover` to the command table; demote `describe-file` documentation.
 - **`README.md`**: one-line callout in the feature list.
-- **`docs/decisions/020-cllama-compiled-tool-mediation.md`**: add a Phase 5c status block ("compile-time MCP self-discovery, 2026-04-?, issue #182"). Note the snapshot artifact convention.
+- **`docs/decisions/0020-cllama-compiled-tool-mediation.md`**: add a Phase 5c status block ("compile-time MCP self-discovery, 2026-04-?, issue #182"). Note the snapshot artifact convention.
 - **Update `examples/mcp-stdio/`** to delete the hand-authored descriptor and instead document running `claw discover`. Keep the file as a reference but linked from a "advanced: pinning a snapshot" callout.
 
 ## 11. Release impact (v0.13.0)

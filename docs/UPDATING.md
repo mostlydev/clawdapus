@@ -10,7 +10,7 @@ When implementation changes — new directives, new driver behavior, new decisio
 - Important Implementation Decisions — add any new settled patterns
 - Key Package Structure — if new packages added
 
-### 2. docs/plans/phase2-progress.md
+### 2. docs/plans/2026-02-20-phase2-progress.md
 **Update when:** A task or phase completes.
 - Add a new section for the completed slice/phase
 - Record commit hash, design decisions, and any notes for future resumption
@@ -44,14 +44,14 @@ When implementation changes — new directives, new driver behavior, new decisio
 ### 8. Planning files (`docs/plans/`)
 **Lifecycle:**
 - Create a plan before starting a phase/slice
-- Track progress in `phase2-progress.md` (or create a new tracker for future phases)
+- Track progress in `2026-02-20-phase2-progress.md` (or create a new tracker for future phases)
 - **Delete the plan file when the phase is fully implemented and verified** (don't leave stale docs)
 - Plans for PENDING/INCOMPLETE work stay until done
 
 ### 9. ADRs (`docs/decisions/`)
 **Update when:** A significant architectural decision is made that warrants a formal record.
-- Create a new `NNN-title.md` with status, context, decision, rationale, consequences
-- Mark existing ADRs as superseded if a decision changes
+- Create a new `NNNN-slug.md` with date, status, context, decision, rationale, consequences, and add it to `docs/decisions/README.md`
+- Read relevant decisions before planning, and supersede an existing ADR with a new record rather than overriding it quietly
 
 ### 10. Review docs (`docs/reviews/`)
 **Lifecycle:**
@@ -66,7 +66,7 @@ When implementation changes — new directives, new driver behavior, new decisio
 A planning file can be deleted when:
 1. All tasks in it are marked DONE
 2. The feature is verified (`go test ./...` passes, spike test passes)
-3. The decisions are captured in `CLAUDE.md` and/or `phase2-progress.md`
+3. The decisions are captured in `CLAUDE.md` and/or `2026-02-20-phase2-progress.md`
 
 ---
 
@@ -75,7 +75,7 @@ A planning file can be deleted when:
 | File | Status | Action |
 |------|--------|--------|
 | `2026-02-18-clawdapus-architecture.md` | Reference — all phases listed | Keep; update phase statuses |
-| `phase2-progress.md` | Active tracker | Keep; update as phases complete |
+| `2026-02-20-phase2-progress.md` | Active tracker | Keep; update as phases complete |
 | `2026-02-26-phase4-cllama-sidecar.md` | Shipped scope DONE; policy pipeline deferred to Phase 5 | Keep as reference for deferred policy work |
 | `2026-02-27-worker-architecture-unified.md` | Phase 4.6 DESIGN | Keep; implement next |
 | `2026-03-01-driver-parity-matrix.md` | Implemented (Phase 4.7) | Keep until verified in production |

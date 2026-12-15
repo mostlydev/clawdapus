@@ -475,7 +475,7 @@ git commit -m "feat: wire self principals and explicit principals into prepareCl
 ### Task 7: Update ADR-015 and docs
 
 **Files:**
-- Modify: `docs/decisions/015-claw-api-authentication-and-scoping.md`
+- Modify: `docs/decisions/0015-claw-api-authentication-and-scoping.md`
 - Modify: `AGENTS.md`
 
 **Step 1:** Document in ADR-015:

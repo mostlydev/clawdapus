@@ -27,7 +27,7 @@
 | Phase 5 — Drift scoring + cllama policy pipeline | — | NOT STARTED |
 | Phase 6 — Recipe promotion + worker mode | — | NOT STARTED |
 
-Progress tracker: `docs/plans/phase2-progress.md`
+Progress tracker: `docs/plans/2026-02-20-phase2-progress.md`
 
 ---
 
@@ -52,7 +52,7 @@ Invariants are stated as goals from the start. Each is promoted from SHOULD to M
 | No cllama decision on LLM egress → deny | Sidecar exists and proxies all LLM traffic; direct non-LLM internet egress remains allowed | Phase 4 |
 | Missing required policy module → deny service call | Sidecar checks policy modules before routing tool calls to services | Phase 4 |
 
-See also: [ADR-001: cllama Transport](../decisions/001-cllama-transport.md), [ADR-002: Runtime Authority](../decisions/002-runtime-authority.md)
+See also: [ADR-001: cllama Transport](../decisions/0001-cllama-transport.md), [ADR-002: Runtime Authority](../decisions/0002-runtime-authority.md)
 
 ---
 
@@ -165,7 +165,7 @@ Because the agent lacks the credentials to call providers directly, all successf
 - **Proxy mode (default):** HTTP sidecar. Works with any runner that makes HTTP calls to an LLM endpoint. No runner integration needed.
 - **Adapter mode (future):** SDK-level hook for runners using local models or embedded clients. Documented as a known gap; not built until a concrete runner needs it.
 
-See [ADR-001: cllama Transport](../decisions/001-cllama-transport.md) for full decision record.
+See [ADR-001: cllama Transport](../decisions/0001-cllama-transport.md) for full decision record.
 
 ### 7. Persona as Runtime Mount (not baked into image)
 

@@ -10,7 +10,7 @@ Three pieces make this work:
 
 - **A run template compiled by `claw up`.** A pod service declared with `x-claw.lifecycle: per-run` is resolved, validated and compiled like any claw, but it is not started.
 - **`claw runs serve`.** A host process that launches, monitors and cancels runs over a local Unix socket.
-- **Each run is its own Compose project.** `docker compose` stays the only lifecycle writer ([ADR-002](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/002-runtime-authority.md)), and the Docker SDK is used for reads only.
+- **Each run is its own Compose project.** `docker compose` stays the only lifecycle writer ([ADR-002](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/0002-runtime-authority.md)), and the Docker SDK is used for reads only.
 
 Every run gets a fresh cllama identity. Cancelling a run revokes that identity through cllama's durable revocation fence before the run reports `revoked`.
 
@@ -159,7 +159,7 @@ generated manifests or mutate live run contexts as a rotation mechanism.
 
 ## Task homes
 
-A stateless worker answers from what it is handed. A **task-home** worker carries one unit of work across several runs: it has a shell and files, and each later run resumes its own conversation. The rule is: *a task has a home; a run is a clean container visiting it.* The design and its reasons are in [ADR-027](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/027-task-home-per-run-profile.md).
+A stateless worker answers from what it is handed. A **task-home** worker carries one unit of work across several runs: it has a shell and files, and each later run resumes its own conversation. The rule is: *a task has a home; a run is a clean container visiting it.* The design and its reasons are in [ADR-027](https://github.com/mostlydev/clawdapus/blob/master/docs/decisions/0027-task-home-per-run-profile.md).
 
 The Hermes task-home profile rejects `reasoning-effort` and `provider-preferences` until request-option projection is supported; it never silently drops those settings.
 

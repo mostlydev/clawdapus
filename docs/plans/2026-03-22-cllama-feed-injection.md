@@ -12,7 +12,7 @@
 
 **Depends on:** ADR-013 Milestone 1 (complete — `feeds.json` manifests are generated and mounted)
 
-**Reference:** ADR-013 at `docs/decisions/013-context-feeds.md`, Phase 4 of `docs/plans/2026-03-19-governance-adrs-implementation.md`
+**Reference:** ADR-013 at `docs/decisions/0013-context-feeds.md`, Phase 4 of `docs/plans/2026-03-19-governance-adrs-implementation.md`
 
 **First consumer:** `tiverton-house` pod — 4 agents each subscribed to `market-context` feed from `trading-api` at `/api/v1/market_context/{claw_id}` with TTL 180s.
 
